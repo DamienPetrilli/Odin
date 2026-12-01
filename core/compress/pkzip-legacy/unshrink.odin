@@ -4,27 +4,63 @@ import "base:intrinsics"
 import "base:runtime"
 import "core:compress"
 
+// Decompresses Shrink (zip method 1) from a byte slice or a `compress.Context` into a dynamic
+// array
 unshrink :: proc{unshrink_from_bytes, unshrink_from_context}
 
+/*
+Decompresses Shrink (zip method 1) from a byte slice into a dynamic array
+
+*Allocates Using Provided Allocator*
+
+Inputs:
+- output: Replaced by the decompressed data
+- input: The compressed data
+- expected_output_size: The exact output size; the data doesn't hold it, so -1 fails (default: -1)
+- options: Caps the output size and working memory, and reports progress (default: {})
+- allocator: For the code tables, freed before returning, and for `output` if it has no allocator
+  yet (default: context.allocator)
+
+Returns:
+- err: As `unshrink_from_context`
+*/
 unshrink_from_bytes :: proc(output: ^[dynamic]u8, input: []u8, expected_output_size := -1, options: compress.Options = {}, allocator := context.allocator) -> (err: Error) {
 	input := input
 	ctx   := compress.init_context_from_slice(&input, output=output)
 	return unshrink_from_context(&ctx, expected_output_size, options, allocator)
 }
 
+/*
+Decompresses Shrink (zip method 1) from a `compress.Context` into its output
+
+*Allocates Using Provided Allocator*
+
+Inputs:
+- z: The context; its `output` is replaced by the decompressed data
+- expected_output_size: The exact output size; the data doesn't hold it, so -1 fails (default: -1)
+- options: Caps the output size and working memory, and reports progress (default: {})
+- allocator: For the code tables, freed before returning, and for `z.output` if it has no
+  allocator yet (default: context.allocator)
+
+Returns:
+- err: `.Incompatible_Options` if `z.output` is nil, the size unknown or an option negative,
+  `.Output_Too_Short` if the size exceeds `options.max_output_size` or
+  `COMPRESS_OUTPUT_ALLOCATE_MAX`, `.Memory_Limit_Exceeded` if the code tables exceed
+  `options.max_memory`, `.Stream_Too_Short`, `.Size_Mismatch` if a code runs past the size, a
+  `PKZIP_Legacy_Error` for invalid data, `.Canceled`, the input stream's error, an allocation
+  error, or `nil`
+*/
 unshrink_from_context :: proc(z: ^compress.Context, expected_output_size := -1, options: compress.Options = {}, allocator := context.allocator) -> (err: Error) {
 	context.allocator = allocator
 	if z.output == nil {
 		return General_Error.Incompatible_Options
 	}
 
+	defer z.bytes_written = i64(len(z.output))
 	expected := output_limit(z, expected_output_size, options, compress.SHRINK_EXPANSION_MAX, size_of(Unshrink) + size_of(Unshrink_Cache)) or_return
 	if expected == 0 {
 		return nil
 	}
-
-	start := len(z.output)
-	defer z.bytes_written = i64(len(z.output) - start)
 
 	p: Output_Progress
 	progress_begin(&p, z, expected, options)
@@ -43,10 +79,7 @@ unshrink_from_context :: proc(z: ^compress.Context, expected_output_size := -1, 
 	next_free := SHRINK_FIRST_FREE_CODE
 
 	b := Bits{z.code_buffer, z.num_bits}
-	defer {
-		z.code_buffer = b.buffer
-		z.num_bits    = b.count
-	}
+	defer bits_hand_back(z, &b)
 
 	o := out_load(z)
 	defer out_store(z, &o)
@@ -56,15 +89,15 @@ unshrink_from_context :: proc(z: ^compress.Context, expected_output_size := -1, 
 		if previous > 255 {
 			return PKZIP_Legacy_Error.Invalid_First_Code
 		}
-		out_literal(z, &o, start, expected, u8(previous)) or_return
+		out_literal(z, &o, expected, u8(previous)) or_return
 	}
 	first_byte      := u8(previous)
-	previous_at     := start
+	previous_at     := 0
 	previous_length := 1
 
-	for available && o.at - start < expected {
-		if o.at - start >= p.mark {
-			progress_report(&p, z, o.at - start, b.count) or_return
+	for available && o.at < expected {
+		if o.at >= p.mark {
+			progress_report(&p, z, o.at, b.count) or_return
 		}
 		code: int
 		code, available = unshrink_read_code_bits(z, &p.pulled, &b, s, &code_size, &next_free) or_return
@@ -117,9 +150,9 @@ unshrink_from_context :: proc(z: ^compress.Context, expected_output_size := -1, 
 		}
 
 		if cached {
-			out_match(z, &o, start, expected, at - c.position[code], length) or_return
+			out_match(z, &o, expected, at - c.position[code], length) or_return
 		} else {
-			out_bytes(z, &o, start, expected, s.stack[sp:]) or_return
+			out_bytes(z, &o, expected, s.stack[sp:]) or_return
 		}
 		if code > 255 {
 			c.length[code]   = u16(length)
@@ -130,11 +163,11 @@ unshrink_from_context :: proc(z: ^compress.Context, expected_output_size := -1, 
 		previous_length = length
 	}
 
-	if o.at - start != expected {
+	if o.at != expected {
 		return General_Error.Stream_Too_Short
 	}
-	if o.at - start >= p.mark {
-		return progress_report(&p, z, o.at - start, b.count)
+	if o.at >= p.mark {
+		return progress_report(&p, z, o.at, b.count)
 	}
 	return nil
 }

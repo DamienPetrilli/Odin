@@ -1,19 +1,12 @@
 package tests_core
 
-import rlibc "core:c/libc"
-
-@(init)
-download_assets :: proc "contextless" () {
-	if rlibc.system("python3 " + ODIN_ROOT + "tests/core/download_assets.py " + ODIN_ROOT + "tests/core/assets") != 0 {
-		panic_contextless("downloading test assets failed!")
-	}
-}
-
 @(require) import "bytes"
 @(require) import "c/libc"
 @(require) import "container"
+@(require) import "crypto/cert_store"
 @(require) import "crypto/x509"
 @(require) import "diff"
+@(require) import "dynlib"
 @(require) import "encoding/asn1"
 @(require) import "encoding/base32"
 @(require) import "encoding/base64"
@@ -48,8 +41,10 @@ download_assets :: proc "contextless" () {
 @(require) import "net"
 @(require) import "odin"
 @(require) import "os"
+@(require) import "path/filepath"
 @(require) import "reflect"
 @(require) import "runtime"
+@(require) import "simd"
 @(require) import "slice"
 @(require) import "sort"
 @(require) import "strconv"
@@ -57,6 +52,7 @@ download_assets :: proc "contextless" () {
 @(require) import "sync"
 @(require) import "sync/chan"
 @(require) import "sys/posix"
+@(require) import "sys/info"
 @(require) import "sys/kqueue"
 @(require) import "sys/windows"
 @(require) import "terminal/ansi"

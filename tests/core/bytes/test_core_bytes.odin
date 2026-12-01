@@ -96,6 +96,86 @@ test_last_index_byte_bounds :: proc(t: ^testing.T) {
 	idx := bytes.last_index_byte(transmute([]byte)(input[:len(input)-1]), '.')
 	testing.expect_value(t, idx, 10)
 }
+@test
+test_split_multi_mixed_lengths :: proc(t: ^testing.T) {
+	// Delimiters of different lengths must all be matched at their own length.
+	delims := [][]byte{transmute([]byte)string("::"), transmute([]byte)string(",")}
+	s := transmute([]byte)string("a::b,c")
+	res := bytes.split_multi(s, delims)
+	defer delete(res)
+	if testing.expect_value(t, len(res), 3) {
+		testing.expect_value(t, string(res[0]), "a")
+		testing.expect_value(t, string(res[1]), "b")
+		testing.expect_value(t, string(res[2]), "c")
+	}
+
+	// Delimiter longer than the shortest one at the very end of the input.
+	delims2 := [][]byte{transmute([]byte)string(","), transmute([]byte)string("::")}
+	res2 := bytes.split_multi(transmute([]byte)string("a::b"), delims2)
+	defer delete(res2)
+	if testing.expect_value(t, len(res2), 2) {
+		testing.expect_value(t, string(res2[0]), "a")
+		testing.expect_value(t, string(res2[1]), "b")
+	}
+}
+
+@test
+test_split_multi_empty :: proc(t: ^testing.T) {
+	buf := []byte{'a', ','}
+	res := bytes.split_multi(buf[2:], [][]byte{buf[1:]})
+	defer delete(res)
+	testing.expect_value(t, len(res), 0)
+
+	res2 := bytes.split_multi(buf, [][]byte{buf[:0]})
+	defer delete(res2)
+	testing.expect_value(t, len(res2), 0)
+}
+
+
+@test
+test_buffer_write_at :: proc(t: ^testing.T) {
+	B :: proc(s: string) -> []byte { return transmute([]byte)s }
+
+	b: bytes.Buffer
+	defer bytes.buffer_destroy(&b)
+	bytes.buffer_write_string(&b, "0123456789")
+
+	// overwriting inside the contents keeps the len
+	n, err := bytes.buffer_write_at(&b, B("ab"), 0)
+	testing.expect_value(t, n, 2)
+	testing.expect_value(t, err, io.Error.None)
+	testing.expect_value(t, bytes.buffer_to_string(&b), "ab23456789")
+
+	// straddling the end extends the contents to exactly offset + len(p)
+	n, err = bytes.buffer_write_at(&b, B("XYZ"), 8)
+	testing.expect_value(t, n, 3)
+	testing.expect_value(t, err, io.Error.None)
+	testing.expect_value(t, bytes.buffer_to_string(&b), "ab234567XYZ")
+
+	// past the end, the gap reads back as zero
+	n, err = bytes.buffer_write_at(&b, B("!"), 14)
+	testing.expect_value(t, n, 1)
+	testing.expect_value(t, err, io.Error.None)
+	testing.expect_value(t, bytes.buffer_to_string(&b), "ab234567XYZ\x00\x00\x00!")
+
+	n, err = bytes.buffer_write_at(&b, B("?"), -1)
+	testing.expect_value(t, n, 0)
+	testing.expect_value(t, err, io.Error.Invalid_Offset)
+
+	// consumed bytes don't become readable again
+	c: bytes.Buffer
+	defer bytes.buffer_destroy(&c)
+	bytes.buffer_init_allocator(&c, 0, 64)
+	for i in 0..<60 {
+		bytes.buffer_write_byte(&c, 'a' + byte(i % 26))
+	}
+	consumed: [58]byte
+	bytes.buffer_read(&c, consumed[:])
+	bytes.buffer_write_at(&c, B("XY"), 10)
+	testing.expect_value(t, bytes.buffer_to_string(&c), "gh")
+	bytes.buffer_write_at(&c, B("XY"), 62)
+	testing.expect_value(t, bytes.buffer_to_string(&c), "gh\x00\x00XY")
+}
 
 @(private="file")
 Hiccup_Reader :: struct {
