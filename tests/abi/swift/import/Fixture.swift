@@ -1,8 +1,15 @@
 import Foundation
 
+@usableFromInline @inline(never)
+internal func incrementInPlace(_ value: inout UInt64) { value &+= 1 }
+
 @available(macOS 12, iOS 15, *)
 @backDeployed(before: macOS 99, iOS 99)
-public func backDeployedIncrement(_ value: UInt64) -> UInt64 { value &+ 1 }
+public func backDeployedIncrement(_ value: UInt64) -> UInt64 {
+	var result = value
+	incrementInPlace(&result)
+	return result
+}
 
 @inline(never) public func add(_ value: UInt64, _ delta: UInt64) -> UInt64 {
 	value &+ delta

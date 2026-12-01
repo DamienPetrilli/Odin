@@ -680,20 +680,52 @@ gb_internal void lb_generate_swift_exports(lbGenerator *gen) {
 	}
 }
 #if defined(GB_SYSTEM_OSX)
+// LLVM 22 upgrades lifetime(size, ptr) to lifetime(ptr) on input. The SDK
+// that supplied the fallback may still require the size, including for ASan.
+// Keep the SDK's calls opaque during extraction, which only removes globals.
+gb_internal LLVMMemoryBufferRef lb_swift_fallback_buffer(String path, String *prefix) {
+	gbFileContents file = gb_file_read_contents(heap_allocator(), false, alloc_cstring(temporary_allocator(), path));
+	if (file.data == nullptr) return nullptr;
+	defer (gb_file_free_contents(&file));
+	String ir = make_string(cast(u8 *)file.data, file.size);
+	String marker = str_lit("@llvm.lifetime.");
+	*prefix = str_lit("odin.swift.sdk.");
+	while (string_index(ir, *prefix) >= 0) {
+		*prefix = concatenate_strings(temporary_allocator(), *prefix, str_lit("_"));
+	}
+
+	gbString out = gb_string_make_reserve(heap_allocator(), ir.len);
+	defer (gb_string_free(out));
+	isize start = 0;
+	for (isize i = 0; i < ir.len; i++) {
+		if (ir[i] == ';' || ir[i] == '"') {
+			// Skip comments, quoted identifiers and string constants verbatim.
+			u8 end = ir[i] == ';' ? '\n' : '"';
+			for (i++; i < ir.len && ir[i] != end; i++) {}
+		} else if (ir[i] == '@' && string_starts_with(substring(ir, i, ir.len), marker)) {
+			out = gb_string_append_length(out, ir.text+start, i+1-start);
+			out = gb_string_append_length(out, prefix->text, prefix->len);
+			start = i+1;
+		}
+	}
+	out = gb_string_append_length(out, ir.text+start, ir.len-start);
+	return LLVMCreateMemoryBufferWithMemoryRangeCopy(out, gb_string_length(out), "Swift fallback");
+}
+
 // Keep the SDK's dispatch and everything its fallback references. Preserve
 // imported symbol linkage and restore coalescing of surviving definitions before
 // linking so multiple Odin packages can use the same Swift metadata or code.
 gb_internal bool lb_build_swift_back_deployment(SwiftImportPackage const &pkg, Array<String> const &roots, String object) {
 	LLVMContextRef ctx = LLVMContextCreate();
 	defer (LLVMContextDispose(ctx));
-	LLVMMemoryBufferRef buffer = nullptr;
 	LLVMModuleRef donor = nullptr;
 	char *message = nullptr;
 	String path = swift_import_path(pkg.directory, "Probe.ll");
-	if (LLVMCreateMemoryBufferWithContentsOfFile(alloc_cstring(temporary_allocator(), path), &buffer, &message) ||
-	    LLVMParseIRInContext(ctx, buffer, &donor, &message)) {
-		gb_printf_err("Swift import: cannot read back-deployment code for %.*s: %s\n", LIT(pkg.module), message);
-		LLVMDisposeMessage(message);
+	String prefix = {};
+	LLVMMemoryBufferRef buffer = lb_swift_fallback_buffer(path, &prefix);
+	if (!buffer || LLVMParseIRInContext(ctx, buffer, &donor, &message)) {
+		gb_printf_err("Swift import: cannot read back-deployment code for %.*s: %s\n", LIT(pkg.module), message ? message : "missing IR");
+		if (message) LLVMDisposeMessage(message);
 		return false;
 	}
 	defer (LLVMDisposeModule(donor));
@@ -774,6 +806,13 @@ gb_internal bool lb_build_swift_back_deployment(SwiftImportPackage const &pkg, A
 	}
 	// Apple's LLVM emits the SDK code with its own data layout, stack probes
 	// and target attributes. Odin's target machine may differ on all three.
+	for (auto fn = LLVMGetFirstFunction(donor); fn; fn = LLVMGetNextFunction(fn)) {
+		String name = make_string_c(LLVMGetValueName(fn));
+		if (string_starts_with(name, prefix)) {
+			String original = copy_string(temporary_allocator(), substring(name, prefix.len, name.len));
+			LLVMSetValueName2(fn, cast(char const *)original.text, original.len);
+		}
+	}
 	String ir = swift_import_path(pkg.directory, "BackDeploy.ll");
 	if (LLVMPrintModuleToFile(donor, alloc_cstring(temporary_allocator(), ir), &message)) {
 		syntax_error(pkg.node, "Swift import: cannot write back-deployment IR: %s", message);

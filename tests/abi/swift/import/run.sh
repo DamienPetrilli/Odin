@@ -95,7 +95,15 @@ foreign import fixture "swift:../fixture/SwiftImportFixture"
 @(export)
 increment :: proc "c" (value: u64) -> u64 { return fixture.back_deployed_increment(value) }
 ODIN
-	"$ODIN" build "$build/object" "${odin_target[@]}" "${odin_opt[@]}" -no-entry-point -use-single-module -build-mode:obj -out:"$build/client.o"
+	mkdir "$build/temp"
+	ln -s "${TMPDIR:-/tmp}/odin-swift-module-cache" "$build/temp/odin-swift-module-cache"
+	TMPDIR="$build/temp" "$ODIN" build "$build/object" "${odin_target[@]}" "${odin_opt[@]}" -no-entry-point -use-single-module -build-mode:obj -keep-temp-files -out:"$build/client.o"
+	# Check the fallback with the SDK's IR verifier. The LLVM linked to Odin
+	# can have a newer lifetime intrinsic signature than this Clang accepts.
+	fallback=("$build/temp"/odin-swift-*/BackDeploy.ll)
+	grep -Fq 'call void @llvm.lifetime.start.' "${fallback[0]}"
+	grep -Fq 'call void @llvm.lifetime.end.' "${fallback[0]}"
+	xcrun --sdk "$sdk" clang -target "$triple" -x ir -Xclang -llvm-verify-each -O1 -c "${fallback[0]}" -o "$build/verified.o"
 	xcrun nm -U "$build/client.o" > "$build/client-symbols.txt"
 	grep -q 'SwiftImportFixture.*backDeployedIncrement.*FTwb$' "$build/client-symbols.txt"
 	if grep -q OdinSwiftImportProbe "$build/client-symbols.txt"; then
