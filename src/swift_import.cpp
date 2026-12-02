@@ -1638,8 +1638,9 @@ gb_internal gbString swift_import_emit_value_function(gbString source, SwiftImpo
 		else if (projected_result && !fixed_result) {
 			auto optional = fn.result.nominal;
 			auto payload = optional->argument;
-			if (receiver && fn.is_property && fn.parameters.count == 0 && !fn.is_mutating && indirect_result &&
-			    optional->is_optional && payload && payload->kind == SwiftImportValue_Opaque && !payload->projected && !payload->is_scalar) {
+			bool optional_owner = receiver && fn.is_property && fn.parameters.count == 0 && !fn.is_mutating && indirect_result &&
+			                      optional->is_optional && payload && payload->kind == SwiftImportValue_Opaque && !payload->projected && !payload->is_scalar;
+			if (optional_owner) {
 				for (auto const &c : optional->cases) {
 					if (!c.has_payload || c.fields.count != 1) continue;
 					source = gb_string_append_fmt(source,
@@ -1653,7 +1654,14 @@ gb_internal gbString swift_import_emit_value_function(gbString source, SwiftImpo
 			}
 			bool arena_enum = swift_import_arena_enum(fn.result.nominal);
 			if (arena_enum) source = gb_string_appendc(source, "\t_swift_arena_owner: rawptr\n");
-			source = gb_string_append_fmt(source, "\t_swift_result_temporary: swift.Value_Temporary = ---\n\t_swift_storage := swift.value_temporary(&_swift_result_temporary, _swift_%.*s_metadata(0).type%s) or_return\n\tdefer swift.value_temporary_free(&_swift_result_temporary, _swift_storage)\n", LIT(fn.result.nominal->name), arena_enum ? ", &_swift_arena_owner" : "");
+			// A getter can return .none even when its resilient payload is larger
+			// than the usual temporary. Check the installed runtime's layout.
+			source = gb_string_append_fmt(source,
+				"\t_swift_result_temporary: %s = ---\n"
+				"\t_swift_storage := swift.value_temporary_in(&_swift_result_temporary, _swift_%.*s_metadata(0).type%s) or_return\n"
+				"\tdefer if _swift_storage != rawptr(&_swift_result_temporary) { swift.value_free_uninitialized(_swift_storage) }\n",
+				optional_owner ? "swift.Value_Buffer(128)" : "swift.Value_Temporary",
+				LIT(fn.result.nominal->name), arena_enum ? ", &_swift_arena_owner" : "");
 		} else if (allocated_result) source = gb_string_append_fmt(source, "\t_swift_storage := swift.value_allocate(_swift_%.*s_metadata(0).type) or_return\n", LIT(fn.result.nominal->name));
 		source = swift_import_emit_inout_bools(source, fn, "receiver", false);
 		char const *assignment = !fn.result.odin || indirect_result || empty_result ? "" : projected_result ? "_swift_storage = " : owned_result ? "(cast(^rawptr)_swift_storage)^ = " : "_swift_value := ";

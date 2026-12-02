@@ -185,6 +185,22 @@ check_optional_owner :: proc() {
 	defer fixture.Value_destroy(zero)
 	one := fixture.Value_init(1) or_else panic("Missing receiver")
 	defer fixture.Value_destroy(one)
+	{
+		context.allocator = mem.nil_allocator()
+		empty := fixture.Value_wide(zero) or_else panic("Empty wide optional allocated")
+		assert(empty == nil)
+		item, ok := fixture.Value_wide(one)
+		assert(!ok && item == nil && fixture.live_value_count() == 2)
+		large, read := fixture.Value_large(one)
+		assert(!read && large == nil && fixture.live_value_count() == 2)
+	}
+	wide := fixture.Value_wide(one) or_else panic("Cannot read wide optional")
+	assert(fixture.WideValue_last(wide.(fixture.WideValue)) == 1)
+	fixture.Optional_WideValue_destroy(wide)
+	large := fixture.Value_large(one) or_else panic("Cannot read large optional")
+	assert(large != nil)
+	fixture.Optional_LargeBlock_destroy(large)
+	assert(fixture.live_value_count() == 2)
 	buffer: [256]byte
 	arena := mem.Arena{data = buffer[:]}
 	owned: fixture.Value
