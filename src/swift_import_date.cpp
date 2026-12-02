@@ -58,7 +58,7 @@ gb_internal gbString swift_import_emit_date(gbString source, SwiftImportNominal 
 		"@(private)\nforeign swift_library {\n\t@(link_name=\"%.*sMa\")\n"
 		"\t_swift_%.*s_metadata :: proc \"swift\" (request: u64) -> swift.Metadata_Response ---\n}\n",
 		LIT(type->symbol), LIT(name));
-	return gb_string_append_fmt(source,
+	source = gb_string_append_fmt(source,
 		"%.*s :: swift.Date\n"
 		"@(private)\nforeign swift_library {\n"
 		"\t@(link_name=\"%.*s\")\n\t_swift_%.*s_seconds :: proc \"swift\" (#swift_self value: rawptr) -> f64 ---\n"
@@ -68,4 +68,11 @@ gb_internal gbString swift_import_emit_date(gbString source, SwiftImportNominal 
 		"\tseconds := _swift_%.*s_seconds(storage)\n\tswift.value_deinitialize_from_layout(storage, layout)\n\treturn %.*s(seconds), true\n}\n\n",
 		LIT(name), LIT(type->date_getter), LIT(name), LIT(type->date_initializer), LIT(name),
 		LIT(name), LIT(name), LIT(name), LIT(name), LIT(name), LIT(name), LIT(name));
+	return gb_string_append_fmt(source,
+		"@(private)\n_swift_%.*s_read_property_slow :: #force_no_inline proc(receiver: rawptr, "
+		"get: proc \"swift\" (#swift_result result: rawptr, #swift_self object: rawptr), layout: swift.Value_Layout) -> (result: %.*s, ok: bool) #optional_ok {\n"
+		"\ttemporary: swift.Value_Temporary = ---\n\tstorage := swift.value_temporary_from_layout(&temporary, layout) or_return\n"
+		"\tdefer if !layout.inline_temporary { swift.value_free_uninitialized(storage) }\n"
+		"\tget(storage, receiver)\n\treturn _swift_%.*s_take_with_layout(storage, layout)\n}\n\n",
+		LIT(name), LIT(name), LIT(name));
 }

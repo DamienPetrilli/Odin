@@ -1510,9 +1510,11 @@ gb_internal gbString swift_import_emit_value_function(gbString source, SwiftImpo
 	if (receiver) arguments = gb_string_append_fmt(arguments, "%s%s", gb_string_length(arguments) ? ", " : "", fn.is_async ? "capture.receiver" : "rawptr(receiver)");
 
 	if (!fn.is_async) {
+		bool date_property = receiver && fn.is_property && !fn.is_mutating && !fn.is_throwing &&
+		                     fn.parameters.count == 0 && indirect_result && projected_result && fn.result.nominal->is_date;
 		if (string_starts_with(name, str_lit("_swift_"))) source = gb_string_appendc(source, "@(private)\n");
 		if (fallible || fn.is_throwing) source = gb_string_appendc(source, "@(require_results)\n");
-		source = gb_string_append_fmt(source, "%.*s :: proc", LIT(name));
+		source = gb_string_append_fmt(source, "%.*s :: %sproc", LIT(name), date_property ? "#force_inline " : "");
 		isize signature_start = gb_string_length(source);
 		source = gb_string_append_fmt(source, "(%s)", params);
 		if (fn.is_throwing) {
@@ -1571,6 +1573,16 @@ gb_internal gbString swift_import_emit_value_function(gbString source, SwiftImpo
 		if (has_date) source = gb_string_appendc(source, "\t_swift_date_layout := _swift_Date_layout()\n");
 		if (has_uuid) source = gb_string_appendc(source, "\t_swift_uuid_layout := _swift_UUID_layout()\n");
 		if (receiver) source = gb_string_appendc(source, "\tassert(receiver != nil, \"Cannot borrow a nil Swift value\")\n");
+		if (date_property) {
+			// Keep the checked common case small enough to inline. A newer
+			// runtime may still require heap storage or a destroy witness.
+			return gb_string_append_fmt(source,
+				"\tif !_swift_date_layout.inline_temporary || _swift_date_layout.destroy != nil {\n"
+				"\t\treturn _swift_%.*s_read_property_slow(rawptr(receiver), _swift_%.*s_native, _swift_date_layout)\n\t}\n"
+				"\t_swift_storage: swift.Value_Temporary = ---\n\t_swift_%.*s_native(&_swift_storage, rawptr(receiver))\n"
+				"\treturn %s(_swift_%.*s_seconds(&_swift_storage)), true\n}\n\n",
+				LIT(fn.result.nominal->name), LIT(native_name), LIT(native_name), fn.result.odin, LIT(fn.result.nominal->name));
+		}
 		for_array(i, fn.parameters) {
 			auto const &param = fn.parameters[i];
 			if (param.empty_set) continue;

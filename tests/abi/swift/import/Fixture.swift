@@ -964,6 +964,10 @@ public func echoBoolRecordResult(_ value: BoolRecordResult) -> BoolRecordResult 
 
 // External resilient values are projected through their original native API.
 public func dateFromSeconds(_ seconds: Double) -> Date { Date(timeIntervalSinceReferenceDate: seconds) }
+public struct DatedEntry {
+	public let created: Date
+}
+public func datedEntry(_ seconds: Double) -> DatedEntry { DatedEntry(created: dateFromSeconds(seconds)) }
 public func dateSeconds(_ value: Date) -> Double { value.timeIntervalSinceReferenceDate }
 public func echoDate(_ value: Date) -> Date { value }
 public func echoOptionalDate(_ value: Date?) -> Date? { value }

@@ -61,6 +61,18 @@ check_dates :: proc() {
 	delete(values)
 	assert(state.allocations == state.frees)
 
+	{
+		entry := fixture.dated_entry(-0.125) or_else panic("Dated entry")
+		defer fixture.DatedEntry_destroy(entry)
+		state.remaining = 0
+		date := fixture.DatedEntry_created(entry) or_else panic("Stored Date property")
+		assert(date == -0.125)
+		getters := [1]type_of(fixture.DatedEntry_created){fixture.DatedEntry_created}
+		via_proc := getters[0](entry) or_else panic("Date getter through a procedure value")
+		assert(via_proc == date)
+		state.remaining = -1
+	}
+
 	// Date and its Optional fit runtime-checked synchronous stack storage.
 	before := state.allocations
 	state.remaining = 0
