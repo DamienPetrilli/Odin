@@ -566,6 +566,32 @@ After a customer turns off renewal, `period.will_renew` becomes false while
 Read the group again at launch to recover the same deadline after a restart.
 [[Apple's subscription management sheet;https://developer.apple.com/documentation/storekit/appstore/showmanagesubscriptions(in:)]]
 
+**Redeem an offer code**
+
+With a minimum deployment target of iOS 16, pass the window scene that owns
+the Redeem button. With a minimum of macOS 15, pass the presenting AppKit
+view controller to the same procedure.
+Keep the transaction listener running before presenting the sheet.
+
+```odin
+show_redeem :: proc(scene: ^UI.WindowScene) -> bool {
+	task := sk.present_offer_code_sheet(scene, redeem_done) or_return
+	sk.task_release(task)
+	return true
+}
+
+redeem_done :: proc(_: sk.Task, err: sk.Error) {
+	defer sk.Error_destroy(err)
+	if err != nil { fmt.println("Could not present offer code sheet", err) }
+}
+```
+
+The sheet can still be open when the transaction arrives. Grant content when
+the listener receives the verified purchase, record delivery once by transaction
+ID, then finish it. This also handles a code redeemed outside the app.
+Read `Transaction_offer` on that transaction to identify the offer.
+[[Apple's offer code redemption guide;https://developer.apple.com/documentation/storekit/supporting-offer-codes-in-your-app]]
+
 **Request a refund in the app**
 
 Use a verified transaction ID and present in the window that owns the Refund

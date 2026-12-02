@@ -71,6 +71,12 @@ subscription_changed :: proc(_: ^sk.Subscription_Watch, status: sk.Subscription_
 subscription_closed :: proc(_: ^sk.Subscription_Watch, _: sk.Listener_End) {}
 
 main :: proc() {
+	when (ODIN_PLATFORM_SUBTARGET == .Default && ODIN_MINIMUM_OS_VERSION >= 15_00_00) ||
+	     (ODIN_PLATFORM_SUBTARGET != .Default && ODIN_MINIMUM_OS_VERSION >= 16_00_00) {
+		sheet_done :: proc(_: sk.Task, _: sk.Error) { panic("A failed redemption start cannot complete") }
+		redemption, presented := sk.present_offer_code_sheet(nil, sheet_done)
+		assert(!presented && redemption == nil)
+	}
 	when #defined(sk.manage_subscriptions) {
 		dismissed :: proc(_: sk.Task, err: sk.Error) { sk.Error_destroy(err) }
 		management, opened := sk.manage_subscriptions(nil, dismissed)
