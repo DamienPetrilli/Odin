@@ -918,8 +918,10 @@ intents_closed :: proc(_: ^sk.Purchase_Intent_Watch, _: sk.Listener_End) {}
 ```
 
 The app's `has_unlock` reads its current entitlement. Its ordinary `purchased`
-callback owns the result and error, records verified delivery by transaction ID
-before finishing, and leaves a cancelled purchase available to retry.
+callback owns the result and error and records verified delivery by transaction ID
+before finishing. On iPad a second intent can bring the app forward and interrupt
+the system confirmation sheet. Let the original completion clear the active flag.
+After a cancellation or purchase error, wait for the customer to retry.
 `show_purchase_unavailable` handles a failed start. On iOS 18 and
 macOS 15 or later, a win-back intent carries an offer. The example passes it
 into the purchase. An unreadable or unfamiliar offer stops the purchase.
