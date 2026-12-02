@@ -236,9 +236,25 @@ check_enum_owner :: proc() {
 	copy := fixture.WideOutcome_copy(item) or_else panic("Independent wide enum copy")
 	fixture.WideOutcome_destroy(item)
 	for &b in buffer { b = 0xcc }
+	{
+		context.allocator = mem.panic_allocator()
+		last := fixture.WideOutcome_last(copy) or_else panic("Borrowed enum getter")
+		assert(last == 73)
+	}
 	payload := copy.(fixture.WideOutcome_Item)
 	assert(fixture.WideValue_last(payload.value) == 73)
 	fixture.WideOutcome_destroy(copy)
+	{
+		large := fixture.large_outcome(91) or_else panic("Large enum")
+		defer fixture.LargeOutcome_destroy(large)
+		{
+			context.allocator = mem.nil_allocator()
+			_, ok := fixture.LargeOutcome_last(large)
+			assert(!ok && fixture.live_value_count() == 1)
+		}
+		last := fixture.LargeOutcome_last(large) or_else panic("Large enum retry")
+		assert(last == 91 && fixture.live_value_count() == 1)
+	}
 	assert(fixture.live_value_count() == 0)
 
 	// A small enum may use an inline temporary. Its payload still needs

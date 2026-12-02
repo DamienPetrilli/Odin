@@ -312,18 +312,25 @@ value_destroy_many :: proc(values: []$T, metadata: rawptr) where intrinsics.type
 // Caller-owned scratch for a synchronous native value. Check the runtime layout
 // before borrowing this buffer; larger future values retain the allocation path.
 // Never copy a pointer into this storage into an asynchronous task capture.
-Value_Temporary :: struct #align(16) {
-	bytes: [64]u8,
+Value_Buffer :: struct($N: int) #align(16) {
+	bytes: [N]u8,
 }
+
+Value_Temporary :: Value_Buffer(64)
 
 @(require_results)
 value_temporary :: proc(temporary: ^Value_Temporary, metadata: rawptr, arena_owner: ^rawptr = nil) -> (value: rawptr, ok: bool) #optional_ok {
+	return value_temporary_in(temporary, metadata, arena_owner)
+}
+
+@(require_results)
+value_temporary_in :: proc(temporary: ^Value_Buffer($N), metadata: rawptr, arena_owner: ^rawptr = nil) -> (value: rawptr, ok: bool) #optional_ok {
 	if arena_owner != nil { arena_owner^ = nil }
 	if temporary == nil || metadata == nil { return }
 	witness := value_witnesses(metadata)
 	alignment := uint(witness.flags & 0xff)+1
 	if witness.stride >= witness.size && witness.stride > 0 &&
-	   witness.stride <= size_of(Value_Temporary) && alignment <= align_of(Value_Temporary) &&
+	   witness.stride <= uint(N) && alignment <= align_of(Value_Buffer(N)) &&
 	   alignment & (alignment-1) == 0 {
 		return temporary, true
 	}

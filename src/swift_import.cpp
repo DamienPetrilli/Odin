@@ -1591,7 +1591,15 @@ gb_internal gbString swift_import_emit_value_function(gbString source, SwiftImpo
 				if (type->alignment) source = gb_string_append_fmt(source, "\t_swift_arg%td: %s\n", i, swift_import_enum_native(type));
 				else if (type->is_date) source = gb_string_append_fmt(source, "\t_swift_temporary%td: swift.Value_Temporary = ---\n\t_swift_arg%td := swift.value_temporary_from_layout(&_swift_temporary%td, _swift_date_layout) or_return\n\tdefer if !_swift_date_layout.inline_temporary { swift.value_free_uninitialized(_swift_arg%td) }\n", i, i, i, i);
 				else if (type->is_uuid) source = gb_string_append_fmt(source, "\t_swift_temporary%td: swift.Value_Temporary = ---\n\t_swift_arg%td := swift.value_temporary_from_layout(&_swift_temporary%td, _swift_uuid_layout) or_return\n\tdefer if !_swift_uuid_layout.inline_temporary { swift.value_free_uninitialized(_swift_arg%td) }\n", i, i, i, i);
-				else source = gb_string_append_fmt(source, "\t_swift_temporary%td: swift.Value_Temporary = ---\n\t_swift_arg%td := swift.value_temporary(&_swift_temporary%td, _swift_%.*s_metadata(0).type) or_return\n\tdefer swift.value_temporary_free(&_swift_temporary%td, _swift_arg%td)\n", i, i, i, LIT(type->name), i, i);
+				else if (fn.value_receiver && fn.is_property && !fn.is_mutating && !param.consumed &&
+				         fn.parameters.count == 1 && swift_import_arena_enum(type)) {
+					// A borrowed enum receiver may include a large resilient payload.
+					// Its reconstructed native value lives only through this getter.
+					source = gb_string_append_fmt(source, "\t_swift_temporary%td: swift.Value_Buffer(512) = ---\n"
+						"\t_swift_arg%td := swift.value_temporary_in(&_swift_temporary%td, _swift_%.*s_metadata(0).type) or_return\n"
+						"\tdefer if _swift_arg%td != rawptr(&_swift_temporary%td) { swift.value_free_uninitialized(_swift_arg%td) }\n",
+						i, i, i, LIT(type->name), i, i, i);
+				} else source = gb_string_append_fmt(source, "\t_swift_temporary%td: swift.Value_Temporary = ---\n\t_swift_arg%td := swift.value_temporary(&_swift_temporary%td, _swift_%.*s_metadata(0).type) or_return\n\tdefer swift.value_temporary_free(&_swift_temporary%td, _swift_arg%td)\n", i, i, i, LIT(type->name), i, i);
 				if (fallible) source = gb_string_append_fmt(source, "\tif !_swift_%.*s_initialize(%s_swift_arg%td, %.*s) { return }\n", LIT(type->name), type->alignment ? "&" : "", i, LIT(param.name));
 				else source = gb_string_append_fmt(source, "\t_swift_initialized%td := _swift_%.*s_initialize(%s_swift_arg%td, %.*s)\n\tassert(_swift_initialized%td)\n", i, LIT(type->name), type->alignment ? "&" : "", i, LIT(param.name), i);
 				if (type->is_date) source = gb_string_append_fmt(source, "\tdefer %sswift.value_deinitialize_from_layout(_swift_arg%td, _swift_date_layout)%s\n", param.consumed ? "if !_swift_called { " : "", i, param.consumed ? " }" : "");

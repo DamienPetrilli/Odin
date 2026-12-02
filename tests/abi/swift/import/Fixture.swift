@@ -255,10 +255,32 @@ public struct WideValue {
 public enum WideOutcome {
 	case empty
 	case item(WideValue)
+	public var last: UInt64 {
+		if case .item(let value) = self { return value.last }
+		return 0
+	}
 }
 
 public func wideOutcome(_ value: UInt64) -> WideOutcome {
 	value == 0 ? .empty : .item(WideValue(value))
+}
+
+public struct LargeBlock {
+	private let lifetime = Lifetime()
+	fileprivate let words: SIMD64<UInt64>
+}
+
+public enum LargeOutcome {
+	case empty
+	case item(LargeBlock)
+	public var last: UInt64 {
+		if case .item(let value) = self { return value.words[63] }
+		return 0
+	}
+}
+
+public func largeOutcome(_ value: UInt64) -> LargeOutcome {
+	.item(LargeBlock(words: SIMD64(repeating: value)))
 }
 
 public struct ValuePair {
