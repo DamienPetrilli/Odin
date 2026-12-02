@@ -1243,6 +1243,55 @@ for consumables. A pending or cancelled outcome with a nil error goes through
 the purchase-result switch in `purchase_received`.
 [[Apple's purchase errors;https://developer.apple.com/documentation/storekit/product/purchaseerror]]
 
+**Recognizing an earlier purchase of the app**
+
+On iOS 16 or macOS 13 and later, read the signed app transaction to recognize
+customers who bought a paid version before the app changed its business model.
+This example checks the bundle and the production environment before recording
+eligibility. The app supplies its own cutoff and keeps its previous decision
+if reading or verification fails.
+
+```odin
+import sk "vendor:darwin/StoreKit"
+import swift "core:sys/darwin/Swift"
+
+// Seconds since 1 January 2001 UTC. Set this to the actual transition date.
+paid_app_cutoff: swift.Date
+paid_app_customer: bool
+
+check_app_purchase :: proc() -> bool {
+	task := sk.app_transaction(app_received) or_return
+	sk.task_release(task)
+	return true
+}
+
+app_received :: proc(_: sk.Task, item: sk.App_Verification, err: sk.Error) {
+	defer sk.Error_destroy(err)
+	defer sk.App_Verification_destroy(item)
+	if err != nil { return }
+	verified, ok := item.(sk.Verified_App)
+	if !ok { return }
+	tx := verified.value
+	bundle, read := sk.App_Transaction_bundle_id(tx)
+	if !read { return }
+	defer delete(bundle)
+	env, read_env := sk.App_Transaction_environment(tx)
+	if !read_env { return }
+	defer delete(env)
+	if bundle != "com.example.reader" || env != "Production" { return }
+	bought, dated := sk.App_Transaction_original_purchase_date(tx)
+	if dated { paid_app_customer = bought < paid_app_cutoff }
+}
+```
+
+In a test build, check the environment expected by that build. Use
+`refresh_app_transaction` for an explicit customer retry when the shared
+transaction is unavailable. StoreKit may ask the customer to sign in.
+To send the compact signed record to your server, read
+`App_Verification_jws(item)`. The returned Odin string survives destruction
+of the verification and belongs to the caller.
+[[Apple's app transaction;https://developer.apple.com/documentation/storekit/apptransaction]]
+
 **Choosing a workflow on iOS and macOS**
 
 - **At launch** start the transaction updates listener, recover unfinished

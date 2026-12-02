@@ -71,6 +71,14 @@ subscription_changed :: proc(_: ^sk.Subscription_Watch, status: sk.Subscription_
 subscription_closed :: proc(_: ^sk.Subscription_Watch, _: sk.Listener_End) {}
 
 main :: proc() {
+	when #defined(sk.app_transaction) {
+		app, requested := sk.app_transaction(nil)
+		assert(!requested && app == nil)
+		app, requested = sk.refresh_app_transaction(nil)
+		assert(!requested && app == nil)
+		env, got_env := sk.App_Transaction_environment(nil)
+		assert(!got_env && env == "")
+	}
 	when (ODIN_PLATFORM_SUBTARGET == .Default && ODIN_MINIMUM_OS_VERSION >= 15_00_00) ||
 	     (ODIN_PLATFORM_SUBTARGET != .Default && ODIN_MINIMUM_OS_VERSION >= 16_00_00) {
 		sheet_done :: proc(_: sk.Task, _: sk.Error) { panic("A failed redemption start cannot complete") }
