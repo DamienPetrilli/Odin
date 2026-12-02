@@ -930,6 +930,34 @@ If the app promotes several products or offers, queue distinct intents while
 a sheet is open. Copy each queued intent and destroy it after use.
 [[Apple's promoted purchases;https://developer.apple.com/documentation/storekit/supporting-promoted-in-app-purchases-in-your-app]]
 
+**Honor the price on a win-back button**
+
+A subscription can have eligible win-back offers even when the incoming intent
+has no offer. If your button promises the offer attached to the intent, require
+that option before starting the purchase. An empty option leaves the customer
+on the paywall so you can explain that the offer is unavailable.
+
+```odin
+buy_win_back_intent :: proc(intent: sk.Purchase_Intent) -> bool {
+	option := sk.purchase_intent_option(intent) or_return
+	win_back := option.? or_return
+	defer sk.Purchase_Option_destroy(win_back)
+
+	product := sk.Purchase_Intent_product(intent) or_return
+	defer sk.Product_destroy(product)
+	task := sk.purchase(product, {win_back}, purchased) or_return
+	sk.task_release(task)
+	return true
+}
+```
+
+In App Store Connect, Streamlined Purchasing controls how an external win-back
+redemption reaches the app. With it enabled, reconcile the verified transaction
+through your transaction listener. With it disabled, handle the incoming intent
+and pass its offer into the purchase. When reporting which discount a customer
+received, read `Transaction_offer` and the price on the verified transaction.
+[[Apple's win-back purchase flows;https://developer.apple.com/documentation/storekit/supporting-win-back-offers-in-your-app]]
+
 **Buy a subscription with a signed promotional offer**
 
 Read the product's offer catalog when populating your paywall. Each row owns
