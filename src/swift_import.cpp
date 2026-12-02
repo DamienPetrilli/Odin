@@ -1356,7 +1356,8 @@ gb_internal gbString swift_import_emit_value_declaration(gbString source, SwiftI
 		source = gb_string_append_fmt(source, " -> %s", type);
 	}
 	source = gb_string_appendc(source, " ---\n");
-	if (fn.is_async) source = gb_string_append_fmt(source, "\t@(link_name=\"%.*sTu\")\n\t_swift_%.*s_descriptor: runtime.Swift_Async_Descriptor\n", LIT(fn.symbol), LIT(name));
+	if (fn.is_async) source = gb_string_append_fmt(source, "\t@(link_name=\"%.*sTu\"%s)\n\t_swift_%.*s_descriptor: runtime.Swift_Async_Descriptor\n",
+		LIT(fn.symbol), fn.weak_entry ? ", linkage=\"weak\"" : "", LIT(name));
 	source = gb_string_appendc(source, "}\n\n");
 	return source;
 }
@@ -2289,6 +2290,16 @@ gb_internal bool swift_import_generate(Ast *node, SwiftImportPackage *pkg) {
 				            (!param.type.nominal || swift_import_kind(param.type, SwiftImportValue_String) ||
 				             swift_import_kind(param.type, SwiftImportValue_Opaque));
 			}
+			// A guarded async call needs both its entry and its frame descriptor.
+			// Resolve the optional's payload at the deployment floor as usual.
+			if (fn.is_async && supported && (!fn.owner || fn.is_static) && !fn.is_collection &&
+			    fn.result.nominal && fn.result.nominal->is_optional) {
+				auto payload = fn.result.nominal->argument;
+				eligible = payload && payload->declaration && !payload->is_template && !payload->argument;
+				for (auto const &param : fn.parameters) {
+					eligible &= !param.type.nominal && !param.objc_borrow && param.borrow == SwiftImportBorrow_None;
+				}
+			}
 			fn.rejection = deployment;
 			if (eligible) {
 				swift_import_reject_function(pkg, &lookup_rejections, fn, report);
@@ -2954,6 +2965,7 @@ gb_internal bool swift_import_generate(Ast *node, SwiftImportPackage *pkg) {
 				selected_subtarget == Subtarget_Default ? 1 : 2, swift_import_version_part(fn.available_since, 0),
 				swift_import_version_part(fn.available_since, 1), swift_import_version_part(fn.available_since, 2));
 			if (fn.weak_entry) source = gb_string_append_fmt(source, " || rawptr(_swift_%.*s_native) == nil", LIT(fn.odin_name));
+			if (fn.weak_entry && fn.is_async) source = gb_string_append_fmt(source, " || rawptr(&_swift_%.*s_descriptor) == nil", LIT(fn.odin_name));
 			source = gb_string_append_fmt(source, " { return nil }\n\treturn %.*s\n}\n\n", LIT(impl.odin_name));
 			continue;
 		}

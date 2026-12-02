@@ -96,6 +96,37 @@ main :: proc() {
 	if increment != nil {
 		assert(increment(41) == 42)
 	}
+	assert(fixture.future_lookup_if_available() == nil)
+	#assert(!#defined(fixture.lookup_future_text_if_available))
+	lookup := fixture.lookup_text_if_available()
+	assert((lookup != nil) == fixture.has_versioned_increment())
+	if lookup != nil {
+		for i in 0..<2 {
+			Request :: struct { expected, received: bool }
+			request := Request{expected = i != 0}
+			context.user_ptr = &request
+			complete :: proc(task: swift.Task, value: Maybe(fixture.TextValue), err: fixture.Call_Error) {
+				assert(err == nil)
+				defer fixture.Optional_TextValue_destroy(value)
+				item, present := value.?
+				request := cast(^Request)context.user_ptr
+				assert(present == request.expected)
+				if present {
+					text := fixture.TextValue_text(item) or_else panic("Read optional async result")
+					defer delete(text)
+					assert(text == "found")
+				}
+				request.received = true
+			}
+			task := lookup(u64(i), complete) or_else panic("Guarded lookup")
+			defer swift.task_release(task)
+			begin := time.tick_now()
+			for !request.received {
+				cf.RunLoopRunInMode(cf.kRunLoopDefaultMode, 0.01, false)
+				assert(time.tick_since(begin) < 10*time.Second)
+			}
+		}
+	}
 	assert(fixture.TextValue_future_text_if_available() == nil)
 	assert(fixture.TextValue_future_labels_if_available() == nil)
 	labels_of := fixture.TextValue_promoted_labels_if_available()

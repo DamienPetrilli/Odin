@@ -1860,6 +1860,9 @@ gb_internal void check_global_variable_decl(CheckerContext *ctx, Entity *e, Ast 
 		if (init_expr != nullptr) {
 			error(e->token, "A foreign variable declaration cannot have a default value");
 		}
+		if (ac.linkage == "weak") {
+			e->flags |= EntityFlag_CustomLinkage_Weak;
+		}
 		init_entity_foreign_library(ctx, e);
 		if (is_arch_wasm() && e->Variable.foreign_library != nullptr) {
 			error(e->token, "A foreign variable declaration can not be scoped to a module and must be declared in a 'foreign {' (without a library) block");

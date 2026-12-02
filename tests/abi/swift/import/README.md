@@ -888,10 +888,17 @@ if increment := fixture.versioned_increment_if_available(); increment != nil {
 ```
 
 Once the target reaches 15.1, the ordinary direct binding is available. The SDK
-used at build time must describe the declaration. Runtime lookup currently covers
-nonthrowing calls with supported scalar, String or opaque value arguments and
-results. The receiver and all signature types must exist at the deployment floor. An available call
-keeps its usual conversion and ownership contract.
+used at build time must describe the declaration. Runtime lookup covers
+synchronous nonthrowing calls with supported scalar, String or opaque value
+arguments and results. The receiver and all signature types must exist at the
+deployment floor. An available call keeps its usual conversion and ownership
+contract.
+
+A free or static async function with scalar arguments can also use runtime
+lookup when it returns an optional concrete imported struct or enum. It may
+throw. The lookup checks both the entry point and the async frame descriptor
+before returning a callable procedure. A present procedure can still deliver
+an empty optional or a thrown error through its usual completion.
 
 For synchronous nonthrowing `@backDeployed` declarations, Swift can supply
 a client-side implementation for older OS versions. On those deployment

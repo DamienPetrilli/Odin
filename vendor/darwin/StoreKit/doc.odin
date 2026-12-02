@@ -350,6 +350,14 @@ Subscriptions, and when StoreKit sends a transaction update. Refresh again at
 the displayed deadline. `has_monthly_access` checks the clock each time the
 customer opens the paid feature.
 
+If you already have a transaction ID, `subscription_status(id, completion)`
+looks up that one subscription on iOS 18.4 or macOS 15.4 and later. On older
+systems it returns `nil, false` and the group refresh below is available.
+The completion receives `Maybe(Subscription_Status)` and `Error`. A successful
+lookup may be empty. Use `subscription_period` to verify a present status and
+`Subscription_Status_destroy` to release it. Release an owned error with
+`Error_destroy`. A group refresh can return several statuses for the customer.
+
 ```odin
 import sk "vendor:darwin/StoreKit"
 

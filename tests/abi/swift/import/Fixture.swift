@@ -125,6 +125,21 @@ public func future() -> UInt64 { 1 }
 public func versionedIncrement(_ value: UInt64) -> UInt64 { value + 1 }
 
 @available(macOS 15.1, iOS 18.4, *)
+public func lookupText(_ value: UInt64) async throws -> TextValue? {
+	await Task.yield()
+	return value == 0 ? nil : TextValue("found")
+}
+
+@available(macOS 99, iOS 99, *)
+public func futureLookup() async throws -> TextValue? { nil }
+
+@available(macOS 99, iOS 99, *)
+public struct FutureText { public let text: String }
+
+@available(macOS 99, iOS 99, *)
+public func lookupFutureText() async throws -> FutureText? { nil }
+
+@available(macOS 15.1, iOS 18.4, *)
 @backDeployed(before: macOS 99, iOS 99)
 public func guardedIncrement(_ value: UInt64) -> UInt64 { value &+ 1 }
 

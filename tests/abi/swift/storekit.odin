@@ -84,6 +84,8 @@ subscription_changed :: proc(_: ^sk.Subscription_Watch, status: sk.Subscription_
 subscription_closed :: proc(_: ^sk.Subscription_Watch, _: sk.Listener_End) {}
 
 main :: proc() {
+	lookup, started_lookup := sk.subscription_status(0, nil)
+	assert(!started_lookup && lookup == nil)
 	options, made_offer := sk.promotional_offer_options("", "")
 	assert(!made_offer && options == nil)
 	sk.purchase_options_destroy(options)

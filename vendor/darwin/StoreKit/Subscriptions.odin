@@ -9,10 +9,24 @@ foreign import api "swift:StoreKit"
 
 when AVAILABLE {
 	Subscription_Status              :: api.Product_SubscriptionInfo_Status
+	Subscription_Status_destroy      :: api.Product_SubscriptionInfo_Status_destroy
 	Subscription_Status_transaction  :: api.Product_SubscriptionInfo_Status_transaction
 	Subscription_Status_renewal_info :: api.Product_SubscriptionInfo_Status_renewal_info
 	subscription_statuses            :: api.Product_SubscriptionInfo_status_for_
 	subscription_statuses_destroy    :: api.Array_Product_SubscriptionInfo_Status_destroy
+
+	// Look up one transaction on iOS 18.4 or macOS 15.4 and later. The
+	// completion owns the error and any present status. An empty result is valid.
+	@(require_results)
+	subscription_status :: proc(transaction_id: u64, completion: proc(Task, Maybe(Subscription_Status), Error)) -> (task: Task, ok: bool) #optional_ok {
+		when #defined(api.Product_SubscriptionInfo_status_transaction_id) {
+			return api.Product_SubscriptionInfo_status_transaction_id(transaction_id, completion)
+		} else when #defined(api.Product_SubscriptionInfo_status_transaction_id_if_available) {
+			lookup := api.Product_SubscriptionInfo_status_transaction_id_if_available()
+			if lookup != nil { return lookup(transaction_id, completion) }
+		}
+		return nil, false
+	}
 
 	// Zero-initialize and keep at a stable address through on_closed.
 	Subscription_Watch :: struct {

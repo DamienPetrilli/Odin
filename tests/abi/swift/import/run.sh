@@ -114,6 +114,11 @@ native_increment_available :: proc "c" () -> bool {
 	context = runtime.default_context()
 	return fixture.versioned_increment_if_available() != nil
 }
+@(export)
+async_lookup_available :: proc "c" () -> bool {
+	context = runtime.default_context()
+	return fixture.lookup_text_if_available() != nil
+}
 ODIN
 	"$ODIN" build "$build/object" "${odin_target[@]}" "${odin_opt[@]}" -no-entry-point -use-single-module -build-mode:obj -keep-temp-files -out:"$build/client.o"
 	# Check the fallback with the SDK's IR verifier. The LLVM linked to Odin
@@ -134,18 +139,25 @@ ODIN
 	# original provider, then an older provider that lacks the new symbols.
 	provider=(-emit-library -module-name SwiftImportFixture -Xlinker -install_name -Xlinker @executable_path/libFixture.dylib)
 	"${swiftc[@]}" "${provider[@]}" "$build/fixture/SwiftImportFixture.o" -o "$build/libFixture.dylib"
-	printf '%s\n' '#include <stdint.h>' '#include <stdbool.h>' 'uint64_t guarded_increment(uint64_t);' 'bool native_increment_available(void);' > "$build/client.h"
+	printf '%s\n' '#include <stdint.h>' '#include <stdbool.h>' 'uint64_t guarded_increment(uint64_t);' 'bool native_increment_available(void);' 'bool async_lookup_available(void);' > "$build/client.h"
 	cat > "$build/Check.swift" <<'SWIFT'
 if #available(macOS 15.1, *) {
 	precondition(guarded_increment(41) == 42)
 	precondition(native_increment_available() == CommandLine.arguments.contains("current"))
+	precondition(async_lookup_available() == (CommandLine.arguments.contains("current") && !CommandLine.arguments.contains("missing-descriptor")))
 } else {
 	precondition(guarded_increment(41) == 41)
 	precondition(!native_increment_available())
+	precondition(!async_lookup_available())
 }
 SWIFT
 	"${swiftc[@]}" -import-objc-header "$build/client.h" "$build/Check.swift" "$build/client.o" "$build/libFixture.dylib" -o "$build/guarded"
 	"$build/guarded" current
+	# A partially exported async entry cannot supply its call frame size.
+	descriptor=$(xcrun nm -u "$build/client.o" | awk '/SwiftImportFixture.*lookupText.*Tu$/ {print $NF}')
+	test -n "$descriptor"
+	"${swiftc[@]}" "${provider[@]}" "$build/fixture/SwiftImportFixture.o" -Xlinker -unexported_symbol -Xlinker "$descriptor" -o "$build/libFixture.dylib"
+	"$build/guarded" current missing-descriptor
 	printf '%s\n' '@usableFromInline internal func incrementInPlace(_ value: inout UInt64) { value &+= 1 }' > "$build/Legacy.swift"
 	"${swiftc[@]}" "${provider[@]}" "$build/Legacy.swift" -o "$build/libFixture.dylib"
 	"$build/guarded"
