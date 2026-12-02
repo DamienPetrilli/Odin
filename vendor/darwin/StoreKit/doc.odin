@@ -874,17 +874,24 @@ package import, `import sk "vendor:darwin/StoreKit"`.
 Call `watch_purchase_intents` on the main executor as the app starts. This
 sequence is available from iOS 16.4 and macOS 14.4. StoreKit delivers the
 customer's choice to the callback. Use your regular purchase completion to
-verify, deliver and finish the transaction. An intent alone grants no access.
+verify, deliver and finish the transaction. This example promotes one unlock.
+A second intent for it can arrive before the first purchase completes.
 
 ```odin
 intents: sk.Purchase_Intent_Watch
+unlock_purchase_active: bool
 
 start_intents :: proc() -> bool {
 	return sk.watch_purchase_intents(&intents, promoted, intents_closed)
 }
 
 promoted :: proc(_: ^sk.Purchase_Intent_Watch, intent: sk.Purchase_Intent) {
-	if !buy_promoted(intent) { show_purchase_unavailable() }
+	if unlock_purchase_active || has_unlock() { return }
+	unlock_purchase_active = true
+	if !buy_promoted(intent) {
+		unlock_purchase_active = false
+		show_purchase_unavailable()
+	}
 }
 
 buy_promoted :: proc(intent: sk.Purchase_Intent) -> bool {
@@ -893,26 +900,34 @@ buy_promoted :: proc(intent: sk.Purchase_Intent) -> bool {
 	option := sk.purchase_intent_option(intent) or_return
 	if value, offered := option.?; offered {
 		defer sk.Purchase_Option_destroy(value)
-		task := sk.purchase(product, {value}, purchased) or_return
+		task := sk.purchase(product, {value}, promoted_purchased) or_return
 		sk.task_release(task)
 		return true
 	}
-	task := sk.purchase(product, purchased) or_return
+	task := sk.purchase(product, promoted_purchased) or_return
 	sk.task_release(task)
 	return true
+}
+
+promoted_purchased :: proc(task: sk.Task, result: sk.Purchase_Result, err: sk.Error) {
+	defer { unlock_purchase_active = false }
+	purchased(task, result, err)
 }
 
 intents_closed :: proc(_: ^sk.Purchase_Intent_Watch, _: sk.Listener_End) {}
 ```
 
-The app supplies `purchased` and `show_purchase_unavailable`. On iOS 18 and
+The app's `has_unlock` reads its current entitlement. Its ordinary `purchased`
+callback owns the result and error, records verified delivery by transaction ID
+before finishing, and leaves a cancelled purchase available to retry.
+`show_purchase_unavailable` handles a failed start. On iOS 18 and
 macOS 15 or later, a win-back intent carries an offer. The example passes it
 into the purchase. An unreadable or unfamiliar offer stops the purchase.
 If login must finish first, keep an explicit `Purchase_Intent_copy` and
 destroy it after use. During teardown call `stop_purchase_intent_watch` and
 keep the watch alive until `intents_closed` runs.
-If another intent arrives while a purchase sheet is open, serialize the
-requests in the app. Use the verified transaction ID to deduplicate delivery.
+If the app promotes several products or offers, queue distinct intents while
+a sheet is open. Copy each queued intent and destroy it after use.
 [[Apple's promoted purchases;https://developer.apple.com/documentation/storekit/supporting-promoted-in-app-purchases-in-your-app]]
 
 **Buy a subscription with a signed promotional offer**
