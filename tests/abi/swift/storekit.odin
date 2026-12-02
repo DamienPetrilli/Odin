@@ -136,7 +136,7 @@ main :: proc() {
 	kind, classified = sk.Transaction_product_type(nil)
 	assert(!classified && kind == .Unknown)
 	when (ODIN_PLATFORM_SUBTARGET == .Default && ODIN_MINIMUM_OS_VERSION >= 15_02_00) ||
-	     (ODIN_PLATFORM_SUBTARGET != .Default && ODIN_MINIMUM_OS_VERSION >= 18_02_00) {
+	     ODIN_PLATFORM_SUBTARGET != .Default {
 		callback :: proc(_: sk.Task, _: sk.Purchase_Result, _: sk.Error) {
 			panic("A failed purchase start cannot complete")
 		}

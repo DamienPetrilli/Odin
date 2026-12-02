@@ -77,6 +77,11 @@ extension TextValue {
 		if text.isEmpty { throw ValueFailure() }
 		return .accepted(Value(UInt64(text.utf8.count)))
 	}
+	@available(macOS 15.1, iOS 18.4, *)
+	@MainActor public func select(options: Set<TextOption> = []) async throws -> ValueOutcome {
+		await Task.yield()
+		return .accepted(Value(UInt64(text.utf8.count + options.count)))
+	}
 }
 
 // Exercise imported declarations alongside signatures that require diagnostics.

@@ -172,8 +172,23 @@ check_collections :: proc() {
 	task, ok = fixture.isolated(isolated_finished)
 	assert(ok)
 	track_task(task)
+	expected_calls := 3
+	select_options := fixture.TextValue_select_options_if_available()
+	assert((select_options != nil) == fixture.has_versioned_increment())
+	if select_options != nil {
+		value := fixture.TextValue_init("a") or_else panic("Text initialization")
+		option := fixture.TextOption_init(42) or_else panic("Option initialization")
+		options := []fixture.TextOption{option, option}
+		for count in ([]int{0, 2}) {
+			task = select_options(value, options[:count], accepted_text) or_else panic("Select options")
+			track_task(task, 1 if count == 0 else 2)
+			expected_calls += 1
+		}
+		fixture.TextOption_destroy(option)
+		fixture.TextValue_destroy(value)
+	}
 	begin := time.tick_now()
-	for collection_calls != 3 || actor_calls != 3 {
+	for collection_calls != 3 || actor_calls != expected_calls {
 		cf.RunLoopRunInMode(cf.kRunLoopDefaultMode, 0.01, false)
 		assert(time.tick_since(begin) < 10*time.Second)
 	}

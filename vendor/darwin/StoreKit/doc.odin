@@ -710,9 +710,12 @@ notification use App Store Server Notifications V2.
 
 **Presentation and ownership**
 
-For a multiwindow iPad app targeting iOS 18.2+, use
+On an iPad running iPadOS 18.2 or later, use
 `purchase_confirm_in(pro_product, view_controller, purchase_received)` with the
-UIKit view controller from the window where the buyer tapped.
+UIKit view controller from the window where the buyer tapped. An app targeting
+iOS 15 can use the same call. On older systems it returns `nil, false` and
+the completion does not run. Use `purchase` if system-selected presentation
+is appropriate there. To attach options, pass a slice before the completion.
 On macOS apps targeting 15.2+, pass the AppKit window where the buyer clicked
 to tell StoreKit where to present confirmation. The binding retains the window
 through the async call, so the app can release its own reference after starting.
@@ -1519,8 +1522,8 @@ of the verification and belongs to the caller.
   the application storage.
 - **When the buyer taps** use the product examples above for an unlock, credit
   pack, fixed-duration pass or automatically renewing plan. Use
-  `purchase_confirm_in` when the deployment target supports the originating
-  window or controller. A local StoreKit configuration exercises these flows
+  `purchase_confirm_in` with the originating controller on iOS 18.2+ or
+  window in a macOS 15.2+ deployment build. A local StoreKit configuration exercises these flows
   without charging the customer.
 - **When a purchase changes later** use transaction updates for delivery and
   revocation, a subscription watch for billing state and renewal preferences,

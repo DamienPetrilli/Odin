@@ -41,6 +41,22 @@ when AVAILABLE {
 	}
 	when ODIN_MINIMUM_OS_VERSION >= 18_02_00 {
 		purchase_confirm_in :: api.Product_purchase_confirm_in_options
+	} else {
+		purchase_confirm_in :: proc{purchase_in_controller, purchase_in_controller_with_options}
+
+		@(private, require_results)
+		purchase_in_controller :: proc(receiver: Product, confirm_in: ^UI.ViewController, completion: proc(Task, Purchase_Result, Error)) -> (task: Task, ok: bool) #optional_ok {
+			return purchase_in_controller_with_options(receiver, confirm_in, nil, completion)
+		}
+
+		@(private, require_results)
+		purchase_in_controller_with_options :: proc(receiver: Product, confirm_in: ^UI.ViewController, options: []Purchase_Option, completion: proc(Task, Purchase_Result, Error)) -> (task: Task, ok: bool) #optional_ok {
+			when #defined(api.Product_purchase_confirm_in_options_if_available) {
+				buy := api.Product_purchase_confirm_in_options_if_available()
+				if buy != nil { return buy(receiver, confirm_in, options, completion) }
+			}
+			return nil, false
+		}
 	}
 } else {
 	#panic("StoreKit requires -minimum-os-version:15.0 or later on iOS")

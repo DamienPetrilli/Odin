@@ -2291,16 +2291,21 @@ gb_internal bool swift_import_generate(Ast *node, SwiftImportPackage *pkg) {
 				             swift_import_kind(param.type, SwiftImportValue_Opaque));
 			}
 			// Only guard async signatures handled by the value-call emitter.
-			// The capture retains ObjC arguments and owns its Swift strings.
-			if (fn.is_async && supported && (!fn.owner || fn.is_static) && !fn.is_collection) {
-				bool void_call = !fn.result.odin && swift_import_needs_value_binding(fn);
+			if (fn.is_async && supported && !fn.is_collection) {
+				bool instance = swift_import_has_receiver(fn);
+				bool void_call = !instance && !fn.result.odin && swift_import_needs_value_binding(fn);
 				auto optional = fn.result.nominal;
 				auto payload = optional && optional->is_optional ? optional->argument : nullptr;
-				eligible = void_call || (payload && payload->declaration && !payload->is_template && !payload->argument);
-				for (auto const &param : fn.parameters) {
+				bool enum_call = instance && !fn.is_mutating && fn.result.nominal && fn.result.nominal->is_enum &&
+				                 fn.result.nominal->declaration && !fn.result.nominal->is_template && !fn.result.nominal->argument;
+				eligible = void_call || enum_call || (!instance && payload && payload->declaration && !payload->is_template && !payload->argument);
+				for (auto &param : fn.parameters) {
 					bool scalar = !param.type.nominal && !param.objc_borrow;
-					bool captured = void_call && (param.objc_borrow || swift_import_kind(param.type, SwiftImportValue_String));
+					bool captured = (void_call || enum_call) && (param.objc_borrow || swift_import_kind(param.type, SwiftImportValue_String));
+					captured |= enum_call && swift_import_kind(param.type, SwiftImportValue_Set);
 					eligible &= (scalar || captured) && param.borrow == SwiftImportBorrow_None;
+					// A lookup returns one procedure. An empty slice supplies Swift's empty Set.
+					param.empty_set = false;
 				}
 			}
 			fn.rejection = deployment;

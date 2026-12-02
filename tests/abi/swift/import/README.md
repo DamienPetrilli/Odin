@@ -904,6 +904,11 @@ Runtime lookup also supports async calls with no result when their binding
 manages a capture, such as a throwing call taking a UIKit scene and a String.
 The task retains the scene and copies the String before start returns.
 
+A nonmutating async method returning a concrete enum can use the same lookup
+with supported scalar, String, Objective-C presenter or Set arguments. The
+returned procedure takes an explicit slice for a Set. Pass `nil` for the
+empty set. The task owns its receiver and captured options through completion.
+
 For synchronous nonthrowing `@backDeployed` declarations, Swift can supply
 a client-side implementation for older OS versions. On those deployment
 targets Odin includes the SDK’s dispatch function and its dependencies when
