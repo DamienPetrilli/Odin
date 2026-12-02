@@ -13,11 +13,8 @@ loaded :: proc(task: sk.Task, products: []sk.Product, err: sk.Error) {
 		_ = sk.Product_is_family_shareable(product)
 		kind := sk.Product_type(product) or_continue
 		if kind == .Auto_Renewable_Subscription {
-			when (ODIN_PLATFORM_SUBTARGET == .Default && ODIN_MINIMUM_OS_VERSION >= 13_03_00) ||
-			     (ODIN_PLATFORM_SUBTARGET != .Default && ODIN_MINIMUM_OS_VERSION >= 16_04_00) {
-				heading := sk.subscription_group_display_name(product) or_continue
-				defer delete(heading)
-			}
+			heading := sk.subscription_group_display_name(product) or_continue
+			defer delete(heading)
 			interval := sk.Product_subscription_period(product) or_continue
 			assert(interval.count > 0)
 			terms := sk.Product_introductory_offer(product) or_continue

@@ -152,6 +152,7 @@ struct SwiftImportFunction {
 	String name, title, signature, symbol, odin_name, base_name, rejection;
 	JsonValue *api, *available_since, *deprecated_since;
 	bool runtime_guard;
+	bool weak_entry;
 	bool back_deployed;
 	SwiftImportNominal *owner;
 	Array<SwiftImportParameter> parameters;
@@ -867,8 +868,8 @@ gb_internal bool swift_import_function(JsonValue *symbol, JsonValue *api, SwiftI
 		return false;
 	}
 	fn->signature = make_string_c(declaration);
-	if (fn->back_deployed && (fn->is_async || fn->is_throwing || fn->runtime_guard)) {
-		fn->rejection = str_lit("back-deployment is supported for synchronous nonthrowing calls at the deployment target");
+	if (fn->back_deployed && (fn->is_async || fn->is_throwing)) {
+		fn->rejection = str_lit("back-deployment requires a synchronous nonthrowing call");
 		return false;
 	}
 	if (fn->is_main_actor && !fn->is_async) {
@@ -1329,7 +1330,7 @@ gb_internal gbString swift_import_emit_value_declaration(gbString source, SwiftI
 	bool empty_result = swift_import_empty(fn.result);
 	String name = fn.odin_name;
 	source = gb_string_append_fmt(source, "@(private)\nforeign swift_library {\n\t@(link_name=\"%.*s\"%s)\n\t_swift_%.*s_native :: proc \"%s\" (",
-		LIT(fn.symbol), fn.runtime_guard ? ", linkage=\"weak\"" : "", LIT(name), fn.is_async ? "swift/async" : "swift");
+		LIT(fn.symbol), fn.weak_entry ? ", linkage=\"weak\"" : "", LIT(name), fn.is_async ? "swift/async" : "swift");
 	isize count = 0;
 	if (indirect_result) {
 		source = gb_string_append_fmt(source, "%sresult: rawptr", fn.is_async ? "" : "#swift_result ");
@@ -1370,7 +1371,9 @@ gb_internal void swift_import_report_function(Array<String> *report, SwiftImport
 	if (fn.owner) row = gb_string_append_fmt(row, "%.*s: ", LIT(fn.owner->swift_name));
 	row = gb_string_append_fmt(row, "%.*s\n", LIT(fn.signature));
 	char const *platform = selected_subtarget == Subtarget_Default ? "macOS" : "iOS";
-	if (fn.runtime_guard) row = gb_string_appendc(row, "  lookup: nil when the OS version or weak entry point is unavailable\n");
+	if (fn.runtime_guard) row = gb_string_appendc(row, fn.weak_entry
+		? "  lookup: nil when the OS version or weak entry point is unavailable\n"
+		: "  lookup: checks the OS version before calling the SDK back-deployment thunk\n");
 	if (fn.available_since) {
 		row = swift_import_append_version(gb_string_append_fmt(row, "  introduced: %s ", platform), fn.available_since);
 		row = gb_string_appendc(row, "\n");
@@ -2780,6 +2783,9 @@ gb_internal bool swift_import_generate(Ast *node, SwiftImportPackage *pkg) {
 			if (!swift_import_has_line(exports, exported, false)) reason = str_lit("Swift library does not export the function symbol");
 			else if (fn.is_async && !swift_import_has_line(exports, concatenate_strings(permanent_allocator(), exported, str_lit("Tu")), false)) reason = str_lit("Swift library does not export the async descriptor");
 		}
+		// The client supplies a verified dispatch thunk even when the OS has no
+		// native entry. Keep a strong reference so archive links pull it in.
+		fn.weak_entry = fn.runtime_guard && !dispatch.len;
 		if (reason.len) {
 			swift_import_reject_function(pkg, &lookup_rejections, fn, report);
 			array_ordered_remove(&functions, index);
@@ -2935,9 +2941,11 @@ gb_internal bool swift_import_generate(Ast *node, SwiftImportPackage *pkg) {
 			impl.odin_name = concatenate3_strings(permanent_allocator(), str_lit("_swift_"), fn.odin_name, str_lit("_call"));
 			source = swift_import_emit_value_function(source, impl, fn.odin_name, report);
 			source = gb_string_append_fmt(source, "%.*s :: proc() -> type_of(%.*s)", LIT(fn.odin_name), LIT(impl.odin_name));
-			source = gb_string_append_fmt(source, " {\n\tif _swift_platform_at_least(%d, %d, %d, %d) == 0 || rawptr(_swift_%.*s_native) == nil { return nil }\n\treturn %.*s\n}\n\n",
+			source = gb_string_append_fmt(source, " {\n\tif _swift_platform_at_least(%d, %d, %d, %d) == 0",
 				selected_subtarget == Subtarget_Default ? 1 : 2, swift_import_version_part(fn.available_since, 0),
-				swift_import_version_part(fn.available_since, 1), swift_import_version_part(fn.available_since, 2), LIT(fn.odin_name), LIT(impl.odin_name));
+				swift_import_version_part(fn.available_since, 1), swift_import_version_part(fn.available_since, 2));
+			if (fn.weak_entry) source = gb_string_append_fmt(source, " || rawptr(_swift_%.*s_native) == nil", LIT(fn.odin_name));
+			source = gb_string_append_fmt(source, " { return nil }\n\treturn %.*s\n}\n\n", LIT(impl.odin_name));
 			continue;
 		}
 		if (swift_import_needs_value_binding(fn)) {

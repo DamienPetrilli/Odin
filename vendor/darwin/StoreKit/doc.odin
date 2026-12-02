@@ -558,10 +558,11 @@ can name a different product for the next period, or be nil when renewal is off.
 
 For example, a reader can select another monthly plan or move from monthly
 to annual billing. Compare levels only for products in the same group.
-`subscription_group_level` is available at deployment targets of iOS 16.4
-and macOS 13.3 or later. An unavailable rank returns `ok == false`.
+`subscription_group_level` reads the rank on iOS 16.4 and macOS 13.3 or
+later. Apps targeting iOS 15 or macOS 12 can use the same call. It returns
+`ok == false` on older systems or when StoreKit has no rank.
 
-At the same deployment targets, read the localized heading once when building
+On the same OS versions, read the localized heading once when building
 the catalog. Key the plans by `subscription_group_id`. Different groups can
 have the same display name, and the same group can have different names in
 different languages.

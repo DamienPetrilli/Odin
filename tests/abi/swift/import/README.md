@@ -897,6 +897,10 @@ For synchronous nonthrowing `@backDeployed` declarations, Swift can supply
 a client-side implementation for older OS versions. On those deployment
 targets Odin includes the SDK’s dispatch function and its dependencies when
 the program calls the declaration. The same Odin call goes straight to the
-framework on newer deployment targets. The application links native objects.
+framework on newer deployment targets. When an app targets an OS older than
+the API's introduction, the `_if_available()` lookup checks the running OS
+before returning a procedure. On supported systems the SDK's dispatch
+function chooses the framework implementation or its bundled fallback.
+The application links native objects.
 An individual LLVM IR, assembly, or LTO object output cannot currently carry
 the separate fallback object.

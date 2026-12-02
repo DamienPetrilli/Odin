@@ -124,6 +124,14 @@ public func future() -> UInt64 { 1 }
 @available(macOS 15.1, iOS 18.4, *)
 public func versionedIncrement(_ value: UInt64) -> UInt64 { value + 1 }
 
+@available(macOS 15.1, iOS 18.4, *)
+@backDeployed(before: macOS 99, iOS 99)
+public func guardedIncrement(_ value: UInt64) -> UInt64 { value &+ 1 }
+
+@available(macOS 98, iOS 98, *)
+@backDeployed(before: macOS 99, iOS 99)
+public func futureIncrement(_ value: UInt64) -> UInt64 { value &+ 1 }
+
 extension TextValue {
 	@available(macOS 15.1, iOS 18.4, *)
 	public var promoted: TextValue? { text.isEmpty ? nil : self }

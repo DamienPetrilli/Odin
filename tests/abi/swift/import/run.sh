@@ -97,9 +97,23 @@ if [[ $sdk == macosx && $mode == release ]]; then
 	mkdir "$build/object"
 	cat > "$build/object/client.odin" <<'ODIN'
 package client
+import "base:runtime"
 foreign import fixture "swift:../fixture/SwiftImportFixture"
 @(export)
 increment :: proc "c" (value: u64) -> u64 { return fixture.back_deployed_increment(value) }
+@(export)
+guarded_increment :: proc "c" (value: u64) -> u64 {
+	context = runtime.default_context()
+	if increment := fixture.guarded_increment_if_available(); increment != nil {
+		return increment(value)
+	}
+	return value
+}
+@(export)
+native_increment_available :: proc "c" () -> bool {
+	context = runtime.default_context()
+	return fixture.versioned_increment_if_available() != nil
+}
 ODIN
 	"$ODIN" build "$build/object" "${odin_target[@]}" "${odin_opt[@]}" -no-entry-point -use-single-module -build-mode:obj -keep-temp-files -out:"$build/client.o"
 	# Check the fallback with the SDK's IR verifier. The LLVM linked to Odin
@@ -110,10 +124,31 @@ ODIN
 	xcrun --sdk "$sdk" clang -target "$triple" -x ir -Xclang -llvm-verify-each -O1 -c "${fallback[0]}" -o "$build/verified.o"
 	xcrun nm -U "$build/client.o" > "$build/client-symbols.txt"
 	grep -q 'SwiftImportFixture.*backDeployedIncrement.*FTwb$' "$build/client-symbols.txt"
+	grep -q 'SwiftImportFixture.*guardedIncrement.*FTwb$' "$build/client-symbols.txt"
 	if grep -q OdinSwiftImportProbe "$build/client-symbols.txt"; then
 		echo "Unexpected Swift inspection code in the client object" >&2
 		exit 1
 	fi
+
+	# Link once against the current library. Run the same client with its
+	# original provider, then an older provider that lacks the new symbols.
+	provider=(-emit-library -module-name SwiftImportFixture -Xlinker -install_name -Xlinker @executable_path/libFixture.dylib)
+	"${swiftc[@]}" "${provider[@]}" "$build/fixture/SwiftImportFixture.o" -o "$build/libFixture.dylib"
+	printf '%s\n' '#include <stdint.h>' '#include <stdbool.h>' 'uint64_t guarded_increment(uint64_t);' 'bool native_increment_available(void);' > "$build/client.h"
+	cat > "$build/Check.swift" <<'SWIFT'
+if #available(macOS 15.1, *) {
+	precondition(guarded_increment(41) == 42)
+	precondition(native_increment_available() == CommandLine.arguments.contains("current"))
+} else {
+	precondition(guarded_increment(41) == 41)
+	precondition(!native_increment_available())
+}
+SWIFT
+	"${swiftc[@]}" -import-objc-header "$build/client.h" "$build/Check.swift" "$build/client.o" "$build/libFixture.dylib" -o "$build/guarded"
+	"$build/guarded" current
+	printf '%s\n' '@usableFromInline internal func incrementInPlace(_ value: inout UInt64) { value &+= 1 }' > "$build/Legacy.swift"
+	"${swiftc[@]}" "${provider[@]}" "$build/Legacy.swift" -o "$build/libFixture.dylib"
+	"$build/guarded"
 fi
 
 # A separate Swift module deliberately shadows standard scalar type names.

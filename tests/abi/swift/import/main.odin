@@ -85,6 +85,12 @@ main :: proc() {
 	#assert(#defined(fixture.future_if_available))
 	#assert(!#defined(fixture.future))
 	assert(fixture.future_if_available() == nil)
+	assert(fixture.future_increment_if_available() == nil)
+	guarded := fixture.guarded_increment_if_available()
+	assert((guarded != nil) == fixture.has_versioned_increment())
+	if guarded != nil {
+		assert(guarded(41) == 42)
+	}
 	increment := fixture.versioned_increment_if_available()
 	assert((increment != nil) == fixture.has_versioned_increment())
 	if increment != nil {

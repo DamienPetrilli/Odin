@@ -68,7 +68,7 @@ when AVAILABLE {
 	}
 
 	@(private)
-	subscription_group_text :: proc(product: Product, $get: $F) -> (text: string, ok: bool) #optional_ok {
+	subscription_group_text :: proc(product: Product, get: type_of(api.Product_SubscriptionInfo_subscription_group_id)) -> (text: string, ok: bool) #optional_ok {
 		if product == nil { return }
 		caller := context.allocator
 		buffer: [512]byte = ---
@@ -91,33 +91,42 @@ when AVAILABLE {
 		return subscription_group_text(product, api.Product_SubscriptionInfo_subscription_group_id)
 	}
 
-	when (ODIN_PLATFORM_SUBTARGET == .Default && ODIN_MINIMUM_OS_VERSION >= 13_03_00) ||
-	     (ODIN_PLATFORM_SUBTARGET != .Default && ODIN_MINIMUM_OS_VERSION >= 16_04_00) {
-		// The caller owns the localized name. StoreKit may supply an empty name.
-		@(require_results)
-		subscription_group_display_name :: proc(product: Product) -> (name: string, ok: bool) #optional_ok {
+	// The caller owns the localized name. StoreKit may supply an empty name.
+	@(require_results)
+	subscription_group_display_name :: proc(product: Product) -> (name: string, ok: bool) #optional_ok {
+		when #defined(api.Product_SubscriptionInfo_group_display_name) {
 			return subscription_group_text(product, api.Product_SubscriptionInfo_group_display_name)
+		} else {
+			get := api.Product_SubscriptionInfo_group_display_name_if_available()
+			if get == nil { return "", false }
+			return subscription_group_text(product, get)
 		}
+	}
 
-		// Level 1 is the highest service level within a subscription group.
-		// StoreKit can report zero when the rank is unavailable.
-		@(require_results)
-		subscription_group_level :: proc(product: Product) -> (level: int, ok: bool) #optional_ok {
-			if product == nil { return 0, false }
-			buffer: [512]byte = ---
-			arena := mem.Arena{data = buffer[:]}
-			allocators := [2]mem.Allocator{swift.value_arena_allocator(&arena), context.allocator}
-			for scratch in allocators {
-				context.allocator = scratch
-				info := api.Product_subscription(product) or_continue
-				defer api.Optional_Product_SubscriptionInfo_destroy(info)
-				value := info.? or_return
-				rank := api.Product_SubscriptionInfo_group_level(value)
-				if rank <= 0 { return 0, false }
-				return rank, true
-			}
-			return 0, false
+	// Level 1 is the highest service level within a subscription group.
+	// StoreKit can report zero when the rank is unavailable.
+	@(require_results)
+	subscription_group_level :: proc(product: Product) -> (level: int, ok: bool) #optional_ok {
+		if product == nil { return 0, false }
+		when #defined(api.Product_SubscriptionInfo_group_level) {
+			get := api.Product_SubscriptionInfo_group_level
+		} else {
+			get := api.Product_SubscriptionInfo_group_level_if_available()
+			if get == nil { return 0, false }
 		}
+		buffer: [512]byte = ---
+		arena := mem.Arena{data = buffer[:]}
+		allocators := [2]mem.Allocator{swift.value_arena_allocator(&arena), context.allocator}
+		for scratch in allocators {
+			context.allocator = scratch
+			info := api.Product_subscription(product) or_continue
+			defer api.Optional_Product_SubscriptionInfo_destroy(info)
+			value := info.? or_return
+			rank := get(value)
+			if rank <= 0 { return 0, false }
+			return rank, true
+		}
+		return 0, false
 	}
 
 	Subscription_Unit :: enum { Unknown, Day, Week, Month, Year }
