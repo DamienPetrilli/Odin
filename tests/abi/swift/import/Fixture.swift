@@ -245,6 +245,22 @@ public struct Value {
 
 public func makeValue(_ value: UInt64) -> Value { Value(value) }
 
+public struct WideValue {
+	private let lifetime = Lifetime()
+	private let words: SIMD8<UInt64>
+	fileprivate init(_ value: UInt64) { words = SIMD8(repeating: value) }
+	public var last: UInt64 { words[7] }
+}
+
+public enum WideOutcome {
+	case empty
+	case item(WideValue)
+}
+
+public func wideOutcome(_ value: UInt64) -> WideOutcome {
+	value == 0 ? .empty : .item(WideValue(value))
+}
+
 public struct ValuePair {
 	public let value: Value
 	public let title: String

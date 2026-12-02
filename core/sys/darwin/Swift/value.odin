@@ -317,7 +317,8 @@ Value_Temporary :: struct #align(16) {
 }
 
 @(require_results)
-value_temporary :: proc(temporary: ^Value_Temporary, metadata: rawptr) -> (value: rawptr, ok: bool) #optional_ok {
+value_temporary :: proc(temporary: ^Value_Temporary, metadata: rawptr, arena_owner: ^rawptr = nil) -> (value: rawptr, ok: bool) #optional_ok {
+	if arena_owner != nil { arena_owner^ = nil }
 	if temporary == nil || metadata == nil { return }
 	witness := value_witnesses(metadata)
 	alignment := uint(witness.flags & 0xff)+1
@@ -326,7 +327,10 @@ value_temporary :: proc(temporary: ^Value_Temporary, metadata: rawptr) -> (value
 	   alignment & (alignment-1) == 0 {
 		return temporary, true
 	}
-	return value_allocate(metadata)
+	value, ok = value_allocate(metadata)
+	// A single projected payload can keep its enclosing arena allocation.
+	if arena_owner != nil && context.allocator.procedure == value_arena_allocator_proc { arena_owner^ = value }
+	return
 }
 
 // Storage only: deinitialize the native value first if it still owns a value.

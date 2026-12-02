@@ -1628,7 +1628,9 @@ gb_internal gbString swift_import_emit_value_function(gbString source, SwiftImpo
 					break;
 				}
 			}
-			source = gb_string_append_fmt(source, "\t_swift_result_temporary: swift.Value_Temporary = ---\n\t_swift_storage := swift.value_temporary(&_swift_result_temporary, _swift_%.*s_metadata(0).type) or_return\n\tdefer swift.value_temporary_free(&_swift_result_temporary, _swift_storage)\n", LIT(fn.result.nominal->name));
+			bool arena_enum = swift_import_arena_enum(fn.result.nominal);
+			if (arena_enum) source = gb_string_appendc(source, "\t_swift_arena_owner: rawptr\n");
+			source = gb_string_append_fmt(source, "\t_swift_result_temporary: swift.Value_Temporary = ---\n\t_swift_storage := swift.value_temporary(&_swift_result_temporary, _swift_%.*s_metadata(0).type%s) or_return\n\tdefer swift.value_temporary_free(&_swift_result_temporary, _swift_storage)\n", LIT(fn.result.nominal->name), arena_enum ? ", &_swift_arena_owner" : "");
 		} else if (allocated_result) source = gb_string_append_fmt(source, "\t_swift_storage := swift.value_allocate(_swift_%.*s_metadata(0).type) or_return\n", LIT(fn.result.nominal->name));
 		source = swift_import_emit_inout_bools(source, fn, "receiver", false);
 		char const *assignment = !fn.result.odin || indirect_result || empty_result ? "" : projected_result ? "_swift_storage = " : owned_result ? "(cast(^rawptr)_swift_storage)^ = " : "_swift_value := ";
@@ -1645,7 +1647,11 @@ gb_internal gbString swift_import_emit_value_function(gbString source, SwiftImpo
 					"\t_swift_copy := swift.string_to_odin(_swift_text) or_return\n\treturn _swift_copy, true\n}\n\n");
 			}
 			bool cached_layout = fn.result.nominal->is_date || fn.result.nominal->is_uuid;
-			source = gb_string_append_fmt(source, "\t_swift_result_value, _swift_converted := _swift_%.*s_take%s(%s_swift_storage%s)\n", LIT(fn.result.nominal->name), cached_layout ? "_with_layout" : "", fixed_result ? "&" : "", fn.result.nominal->is_date ? ", _swift_date_layout" : fn.result.nominal->is_uuid ? ", _swift_uuid_layout" : "");
+			char const *take_arg = "";
+			if (fn.result.nominal->is_date) take_arg = ", _swift_date_layout";
+			else if (fn.result.nominal->is_uuid) take_arg = ", _swift_uuid_layout";
+			else if (swift_import_arena_enum(fn.result.nominal)) take_arg = ", _swift_arena_owner";
+			source = gb_string_append_fmt(source, "\t_swift_result_value, _swift_converted := _swift_%.*s_take%s(%s_swift_storage%s)\n", LIT(fn.result.nominal->name), cached_layout ? "_with_layout" : "", fixed_result ? "&" : "", take_arg);
 			if (fallible) source = gb_string_appendc(source, "\treturn _swift_result_value, _swift_converted\n");
 			else source = gb_string_appendc(source, "\tassert(_swift_converted)\n\treturn _swift_result_value\n");
 		} else if (slice_result) source = gb_string_append_fmt(source, "\tdefer swift.array_destroy(swift.Native_Array{_swift_value})\n\treturn %.*s\n", LIT(swift_import_array_to(fn.result.nominal, str_lit("swift.Native_Array{_swift_value}"))));

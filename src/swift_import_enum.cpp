@@ -404,6 +404,20 @@ gb_internal String swift_import_field_address(SwiftImportCase const &c, isize in
 	return make_string_c(gb_string_append_fmt(gb_string_make(permanent_allocator(), ""), "swift.tuple_element(storage, tuple, %td)", index));
 }
 
+gb_internal bool swift_import_arena_payload(SwiftImportCase const &c) {
+	if (c.fields.count != 1) return false;
+	auto type = c.fields[0].type.nominal;
+	return type && type->kind == SwiftImportValue_Opaque && !type->projected && !type->is_scalar;
+}
+
+gb_internal bool swift_import_arena_enum(SwiftImportNominal *type) {
+	if (!type->is_enum || type->is_optional || type->alignment) return false;
+	for (auto const &c : type->cases) {
+		if (swift_import_arena_payload(c)) return true;
+	}
+	return false;
+}
+
 gb_internal gbString swift_import_emit_tuple(gbString source, SwiftImportCase const &c) {
 	if (c.fields.count < 2) return source;
 	source = gb_string_appendc(source, "fields := []rawptr{");
@@ -515,7 +529,8 @@ gb_internal gbString swift_import_emit_enum(gbString source, SwiftImportNominal 
 
 	// Consuming native-to-Odin projection. Native temporary storage is freed by
 	// the caller separately; neither stack nor async capture storage is freed.
-	source = gb_string_append_fmt(source, "@(private)\n_swift_%.*s_take :: proc(storage: rawptr) -> (result: %.*s, ok: bool) #optional_ok {\n", LIT(name), LIT(name));
+	bool arena_enum = swift_import_arena_enum(type);
+	source = gb_string_append_fmt(source, "@(private)\n_swift_%.*s_take :: proc(storage: rawptr%s) -> (result: %.*s, ok: bool) #optional_ok {\n", LIT(name), arena_enum ? ", arena_owner: rawptr = nil" : "", LIT(name));
 	bool plain_optional = swift_import_plain_optional(type);
 	if (plain_optional) source = gb_string_append_fmt(source,
 		"tag := u32((cast([^]u8)storage)[%llu])\nif tag > 1 { panic(\"Invalid frozen Swift enum tag\") }\n", cast(unsigned long long)(type->size-1));
@@ -528,6 +543,11 @@ gb_internal gbString swift_import_emit_enum(gbString source, SwiftImportNominal 
 		}
 		source = gb_string_append_fmt(source, "if tag == %.*s {\n", LIT(c.tag_name));
 		if (c.has_payload && !plain_optional) source = gb_string_appendc(source, "swift.enum_project(storage, metadata)\n");
+		if (arena_enum && swift_import_arena_payload(c)) {
+			// Swift has initialized the sole payload at the base of the projected
+			// enum. Its arena already owns this storage for the caller's scope.
+			source = gb_string_append_fmt(source, "if arena_owner != nil { return %.*s{%s(arena_owner)}, true }\n", LIT(swift_import_case_name(type, c)), c.fields[0].type.odin);
+		}
 		source = swift_import_emit_tuple(source, c);
 		for_array(j, c.fields) {
 			auto const &field = c.fields[j];

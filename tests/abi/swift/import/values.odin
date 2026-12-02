@@ -216,7 +216,48 @@ check_optional_owner :: proc() {
 	}
 }
 
+check_enum_owner :: proc() {
+	buffer: [512]byte
+	arena := mem.Arena{data = buffer[:]}
+	item: fixture.WideOutcome
+	{
+		context.allocator = swift.value_arena_allocator(&arena)
+		empty := fixture.wide_outcome(0) or_else panic("Empty wide enum")
+		_, absent := empty.(fixture.WideOutcome_Empty)
+		assert(absent && arena.offset > size_of(swift.Value_Temporary))
+		fixture.WideOutcome_destroy(empty)
+
+		// Leave room for exactly the enum's measured storage. Its projected
+		// payload must stay alive in that allocation until we destroy it.
+		arena = {data = buffer[:arena.offset]}
+		item = fixture.wide_outcome(73) or_else panic("Wide payload needed another allocation")
+		assert(fixture.live_value_count() == 1)
+	}
+	copy := fixture.WideOutcome_copy(item) or_else panic("Independent wide enum copy")
+	fixture.WideOutcome_destroy(item)
+	for &b in buffer { b = 0xcc }
+	payload := copy.(fixture.WideOutcome_Item)
+	assert(fixture.WideValue_last(payload.value) == 73)
+	fixture.WideOutcome_destroy(copy)
+	assert(fixture.live_value_count() == 0)
+
+	// A small enum may use an inline temporary. Its payload still needs
+	// independent storage that survives the imported procedure's return.
+	{
+		arena = {data = buffer[:]}
+		context.allocator = swift.value_arena_allocator(&arena)
+		small := fixture.value_outcome(1) or_else panic("Small enum")
+		value := small.(fixture.ValueOutcome_Accepted).value
+		address := uintptr(value)
+		assert(address >= uintptr(&buffer[0]) && address < uintptr(&buffer[0])+uintptr(arena.offset))
+		assert(fixture.Value_value(value) == 73)
+		fixture.ValueOutcome_destroy(small)
+		assert(fixture.live_value_count() == 0)
+	}
+}
+
 check_values :: proc() {
+	check_enum_owner()
 	check_optional_owner()
 	assert(fixture.live_value_count() == 0)
 	state := Value_Allocator{backing = context.allocator, remaining = -1}
