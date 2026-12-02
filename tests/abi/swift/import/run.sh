@@ -23,6 +23,12 @@ esac
 build=$(mktemp -d "${TMPDIR:-/tmp}/odin swift import.XXXXXXXX")
 trap 'rm -rf -- "$build"' EXIT
 mkdir "$build/fixture"
+if [[ $sdk == macosx && $mode == release ]]; then
+	# Keep the fallback IR for verification. The producer and every importer
+	# must spell the Clang module cache path identically, even across symlinks.
+	export TMPDIR="$build/temp"
+	mkdir "$TMPDIR"
+fi
 swiftc=(xcrun --sdk "$sdk" swiftc -target "$triple" -swift-version 6 -warnings-as-errors
 	-module-cache-path "${TMPDIR:-/tmp}/odin-swift-module-cache" "${swift_opt[@]}")
 # The library author builds an ordinary Swift module, with no interop code.
@@ -95,9 +101,7 @@ foreign import fixture "swift:../fixture/SwiftImportFixture"
 @(export)
 increment :: proc "c" (value: u64) -> u64 { return fixture.back_deployed_increment(value) }
 ODIN
-	mkdir "$build/temp"
-	ln -s "${TMPDIR:-/tmp}/odin-swift-module-cache" "$build/temp/odin-swift-module-cache"
-	TMPDIR="$build/temp" "$ODIN" build "$build/object" "${odin_target[@]}" "${odin_opt[@]}" -no-entry-point -use-single-module -build-mode:obj -keep-temp-files -out:"$build/client.o"
+	"$ODIN" build "$build/object" "${odin_target[@]}" "${odin_opt[@]}" -no-entry-point -use-single-module -build-mode:obj -keep-temp-files -out:"$build/client.o"
 	# Check the fallback with the SDK's IR verifier. The LLVM linked to Odin
 	# can have a newer lifetime intrinsic signature than this Clang accepts.
 	fallback=("$build/temp"/odin-swift-*/BackDeploy.ll)
