@@ -98,17 +98,6 @@ when AVAILABLE {
 		api.Array_Product_destroy(items, allocator)
 	}
 
-	Purchase_Option         :: api.Product_PurchaseOption
-	Purchase_Option_destroy :: api.Product_PurchaseOption_destroy
-	app_account_token       :: api.Product_PurchaseOption_app_account_token
-
-	// StoreKit accepts 1 through 10 units per purchase. The caller owns the option.
-	@(require_results)
-	purchase_quantity :: proc(units: int) -> (option: Purchase_Option, ok: bool) #optional_ok {
-		if units < 1 || units > 10 { return nil, false }
-		return api.Product_PurchaseOption_quantity(units)
-	}
-
 	Purchase_Error                          :: api.Product_PurchaseError
 	Purchase_Error_Invalid_Quantity         :: api.Product_PurchaseError_InvalidQuantity
 	Purchase_Error_Product_Unavailable      :: api.Product_PurchaseError_ProductUnavailable

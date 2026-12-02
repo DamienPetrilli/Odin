@@ -90,6 +90,29 @@ main :: proc() {
 	if increment != nil {
 		assert(increment(41) == 42)
 	}
+	assert(fixture.TextValue_future_text_if_available() == nil)
+	read_promoted := fixture.TextValue_promoted_if_available()
+	select_value := fixture.TextValue_selected_if_available()
+	assert((read_promoted != nil) == fixture.has_versioned_increment())
+	assert((select_value != nil) == (read_promoted != nil))
+	if read_promoted != nil {
+		samples := [?]string{"", "Retained after input release"}
+		for sample in samples {
+			source := fixture.TextValue_init(sample) or_else panic("Source")
+			selected := select_value(source) or_else panic("Selected value")
+			fixture.TextValue_destroy(source)
+			value := read_promoted(selected) or_else panic("Optional getter")
+			fixture.TextValue_destroy(selected)
+			defer fixture.Optional_TextValue_destroy(value)
+			item, present := value.?
+			assert(present == (len(sample) != 0))
+			if present {
+				text := fixture.TextValue_text(item) or_else panic("Read after release")
+				defer delete(text)
+				assert(text == sample)
+			}
+		}
+	}
 	expected_prices := [?]swift.Decimal{
 		{}, {123, 0, false}, {299, -2, false}, {5, -3, true},
 		{1234, -3, false}, {123, -1, false}, {12345678901234567890123456789012345678, 0, false},

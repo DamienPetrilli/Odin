@@ -876,7 +876,7 @@ Records with Swift-owned fields and projected enums still require conversion
 before mutable access can be supported.
 
 
-For a supported synchronous free or static function introduced after the deployment
+For a supported synchronous free function, static function or property getter introduced after the deployment
 target, the importer provides a typed procedure lookup. The lookup checks the
 running OS version and the weakly linked symbol. For example, a macOS 15.0
 consumer of a function introduced in 15.1 can write:
@@ -889,8 +889,8 @@ if increment := fixture.versioned_increment_if_available(); increment != nil {
 
 Once the target reaches 15.1, the ordinary direct binding is available. The SDK
 used at build time must describe the declaration. Runtime lookup currently covers
-nonthrowing calls with scalar or String inputs and scalar, String or supported
-opaque results whose types exist at the deployment floor. An available call
+nonthrowing calls with supported scalar, String or opaque value arguments and
+results. The receiver and all signature types must exist at the deployment floor. An available call
 keeps its usual conversion and ownership contract.
 
 For synchronous nonthrowing `@backDeployed` declarations, Swift can supply

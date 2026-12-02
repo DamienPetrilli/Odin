@@ -752,6 +752,52 @@ package import, `import sk "vendor:darwin/StoreKit"`.
   grants no access. Use `watch_subscriptions` to refresh the group when
   StoreKit reports changes, including payment recovery.
 
+**Receive a promoted purchase at launch**
+
+Call `watch_purchase_intents` on the main executor as the app starts. This
+sequence is available from iOS 16.4 and macOS 14.4. StoreKit delivers the
+customer's choice to the callback. Use your regular purchase completion to
+verify, deliver and finish the transaction. An intent alone grants no access.
+
+```odin
+intents: sk.Purchase_Intent_Watch
+
+start_intents :: proc() -> bool {
+	return sk.watch_purchase_intents(&intents, promoted, intents_closed)
+}
+
+promoted :: proc(_: ^sk.Purchase_Intent_Watch, intent: sk.Purchase_Intent) {
+	if !buy_promoted(intent) { show_purchase_unavailable() }
+}
+
+buy_promoted :: proc(intent: sk.Purchase_Intent) -> bool {
+	product := sk.Purchase_Intent_product(intent) or_return
+	defer sk.Product_destroy(product)
+	option := sk.purchase_intent_option(intent) or_return
+	if value, offered := option.?; offered {
+		defer sk.Purchase_Option_destroy(value)
+		task := sk.purchase(product, {value}, purchased) or_return
+		sk.task_release(task)
+		return true
+	}
+	task := sk.purchase(product, purchased) or_return
+	sk.task_release(task)
+	return true
+}
+
+intents_closed :: proc(_: ^sk.Purchase_Intent_Watch, _: sk.Listener_End) {}
+```
+
+The app supplies `purchased` and `show_purchase_unavailable`. On iOS 18 and
+macOS 15 or later, a win-back intent carries an offer. The example passes it
+into the purchase. An unreadable or unfamiliar offer stops the purchase.
+If login must finish first, keep an explicit `Purchase_Intent_copy` and
+destroy it after use. During teardown call `stop_purchase_intent_watch` and
+keep the watch alive until `intents_closed` runs.
+If another intent arrives while a purchase sheet is open, serialize the
+requests in the app. Use the verified transaction ID to deduplicate delivery.
+[[Apple's promoted purchases;https://developer.apple.com/documentation/storekit/supporting-promoted-in-app-purchases-in-your-app]]
+
 **Buy credit packs for a signed-in account**
 
 Pass the stable UUID your app assigned to the account. Release the two options

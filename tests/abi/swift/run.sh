@@ -66,6 +66,12 @@ if [[ ${2:-debug} == debug ]]; then
 			for query in all currentEntitlements; do
 				grep -Fq "weak external static StoreKit.Transaction.$query(for:" "$build/storekit-linkage"
 			done
+			"$ODIN" "${storekit[@]}" -target:darwin_arm64 -subtarget:iphonesimulator \
+				-minimum-os-version:16.4 -out:"$build/storekit-intents"
+			xcrun nm -m "$build/storekit-intents" | xcrun swift-demangle > "$build/intent-linkage"
+			grep -Fq 'weak external StoreKit.PurchaseIntent.offer.getter' "$build/intent-linkage"
+			grep -Fq 'weak external static StoreKit.Product.PurchaseOption.winBackOffer(' "$build/intent-linkage"
+			grep -Fq 'weak external static StoreKit.Product.SubscriptionOffer.OfferType.winBack.getter' "$build/intent-linkage"
 		fi
 		xcrun nm -ju "$build/storekit-simulator" > "$build/storekit-imports"
 		grep -Fxq '_swift_getTypeByMangledNameInContext' "$build/storekit-imports"

@@ -2156,7 +2156,7 @@ gb_internal bool swift_import_generate(Ast *node, SwiftImportPackage *pkg) {
 		fn.is_initializer = initializer;
 		fn.title = implicit_raw ? str_lit("rawValue") : swift_import_string(swift_import_member(symbol, "names"), "title");
 		String deployment = {};
-		fn.rejection = swift_import_availability_rejection(symbol, &fn, !property && !initializer ? &deployment : nullptr);
+		fn.rejection = swift_import_availability_rejection(symbol, &fn, !implicit_raw && !initializer ? &deployment : nullptr);
 		fn.runtime_guard = !fn.rejection.len && deployment.len;
 		isize owner_count = implicit_raw ? components.count : components.count-1;
 		if (owner_count > 0) {
@@ -2242,12 +2242,14 @@ gb_internal bool swift_import_generate(Ast *node, SwiftImportPackage *pkg) {
 		if (fn.runtime_guard) {
 			// Guard the entry point only. Its receiver metadata and every
 			// conversion used by the call must exist at the deployment floor.
-			bool eligible = supported && (!fn.owner || fn.is_static) && !fn.is_async && !fn.is_throwing &&
+			bool eligible = supported && (!fn.owner || fn.is_static || (fn.is_property && !fn.is_mutating)) && !fn.is_async && !fn.is_throwing &&
 			                !fn.tuple_result && !fn.tuple_fields.len &&
 			                (!fn.result.nominal || swift_import_kind(fn.result, SwiftImportValue_String) ||
 			                 swift_import_kind(fn.result, SwiftImportValue_Opaque));
 			for (auto const &param : fn.parameters) {
-				eligible &= !param.objc_borrow && param.borrow == SwiftImportBorrow_None && (!param.type.nominal || swift_import_kind(param.type, SwiftImportValue_String));
+				eligible &= !param.objc_borrow && param.borrow == SwiftImportBorrow_None &&
+				            (!param.type.nominal || swift_import_kind(param.type, SwiftImportValue_String) ||
+				             swift_import_kind(param.type, SwiftImportValue_Opaque));
 			}
 			fn.rejection = deployment;
 			if (eligible) {

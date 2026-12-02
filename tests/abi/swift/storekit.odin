@@ -71,6 +71,22 @@ subscription_changed :: proc(_: ^sk.Subscription_Watch, status: sk.Subscription_
 subscription_closed :: proc(_: ^sk.Subscription_Watch, _: sk.Listener_End) {}
 
 main :: proc() {
+	when #defined(sk.watch_purchase_intents) {
+		intents: sk.Purchase_Intent_Watch
+		received :: proc(_: ^sk.Purchase_Intent_Watch, intent: sk.Purchase_Intent) {
+			product := sk.Purchase_Intent_product(intent) or_else panic("Missing promoted product")
+			defer sk.Product_destroy(product)
+		}
+		closed :: proc(_: ^sk.Purchase_Intent_Watch, _: sk.Listener_End) {}
+		assert(!sk.watch_purchase_intents(nil, received, closed))
+		assert(!sk.watch_purchase_intents(&intents, nil, closed))
+		assert(!sk.watch_purchase_intents(&intents, received, nil))
+		sk.stop_purchase_intent_watch(&intents)
+		when #defined(sk.purchase_intent_option) {
+			option, read_option := sk.purchase_intent_option(nil)
+			assert(!read_option && option == nil)
+		}
+	}
 	kind, classified := sk.Product_type(nil)
 	assert(!classified && kind == .Unknown)
 	kind, classified = sk.Transaction_product_type(nil)
