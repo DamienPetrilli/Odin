@@ -87,6 +87,9 @@ main :: proc() {
 	options, made_offer := sk.promotional_offer_options("", "")
 	assert(!made_offer && options == nil)
 	sk.purchase_options_destroy(options)
+	catalog, read_catalog := sk.Product_promotional_offers(nil)
+	assert(!read_catalog && catalog == nil)
+	sk.promotional_offers_destroy(catalog)
 	when #defined(sk.app_transaction) {
 		app, requested := sk.app_transaction(nil)
 		assert(!requested && app == nil)

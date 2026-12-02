@@ -917,7 +917,23 @@ requests in the app. Use the verified transaction ID to deduplicate delivery.
 
 **Buy a subscription with a signed promotional offer**
 
-Ask your server to sign the offer for the selected product and customer.
+Read the product's offer catalog when populating your paywall. Each row owns
+its identifier and localized price. The list can outlive the product. Store
+the list until the customer selects an offer, or copy the selected identifier
+if it must outlive the list.
+
+```odin
+show_promotions :: proc(product: sk.Product) -> bool {
+	offers := sk.Product_promotional_offers(product) or_return
+	defer sk.promotional_offers_destroy(offers)
+	for offer in offers {
+		draw_offer(offer.id, offer.display_price, offer.mode, offer.period, offer.period_count)
+	}
+	return true
+}
+```
+
+Ask your server to check the customer's eligibility and sign the selected offer.
 Pass the offer identifier and compact JWS through unchanged. StoreKit supplies
 the complete set of purchase options. The purchase call copies them before it
 returns, so the caller can release the slice immediately after starting the call.

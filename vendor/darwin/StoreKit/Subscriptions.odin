@@ -166,12 +166,48 @@ when AVAILABLE {
 
 	Offer_Payment_Mode :: enum { Unknown, Free_Trial, Pay_As_You_Go, Pay_Up_Front }
 
-	Introductory_Offer :: struct {
+	Offer_Terms :: struct {
 		mode:          Offer_Payment_Mode,
 		period:        Billing_Interval,
 		period_count:  int,
 		price:         Decimal,
 		display_price: string,
+	}
+
+	Introductory_Offer :: distinct Offer_Terms
+
+	Promotional_Offer :: struct {
+		id: string,
+		using terms: Offer_Terms,
+	}
+
+	@(private)
+	read_offer_terms :: proc(value: api.Product_SubscriptionOffer) -> (terms: Offer_Terms, ok: bool) #optional_ok {
+		caller := context.allocator
+		buffer: [512]byte = ---
+		arena := mem.Arena{data = buffer[:]}
+		allocators := [2]mem.Allocator{swift.value_arena_allocator(&arena), caller}
+		for scratch in allocators {
+			context.allocator = scratch
+			mode := api.Product_SubscriptionOffer_payment_mode(value) or_continue
+			defer api.Product_SubscriptionOffer_PaymentMode_destroy(mode)
+			code := api.Product_SubscriptionOffer_PaymentMode_raw_value(mode) or_continue
+			defer delete(code, scratch)
+			switch code {
+			case "FreeTrial":  terms.mode = .Free_Trial
+			case "PayAsYouGo": terms.mode = .Pay_As_You_Go
+			case "PayUpFront": terms.mode = .Pay_Up_Front
+			}
+			period := api.Product_SubscriptionOffer_period(value) or_continue
+			defer api.Product_SubscriptionPeriod_destroy(period)
+			terms.period = billing_interval(period) or_continue
+			terms.period_count = api.Product_SubscriptionOffer_period_count(value)
+			terms.price = api.Product_SubscriptionOffer_price(value) or_continue
+			context.allocator = caller
+			terms.display_price = api.Product_SubscriptionOffer_display_price(value) or_return
+			return terms, true
+		}
+		return {}, false
 	}
 
 	// Checks the customer once for the whole subscription group.
@@ -199,28 +235,55 @@ when AVAILABLE {
 			value, present := item.?
 			if !present { return nil, true }
 
-			mode := api.Product_SubscriptionOffer_payment_mode(value) or_continue
-			defer api.Product_SubscriptionOffer_PaymentMode_destroy(mode)
-			code := api.Product_SubscriptionOffer_PaymentMode_raw_value(mode) or_continue
-			defer delete(code)
-			terms: Introductory_Offer
-			switch code {
-			case "FreeTrial":  terms.mode = .Free_Trial
-			case "PayAsYouGo": terms.mode = .Pay_As_You_Go
-			case "PayUpFront": terms.mode = .Pay_Up_Front
-			}
-			period := api.Product_SubscriptionOffer_period(value) or_continue
-			defer api.Product_SubscriptionPeriod_destroy(period)
-			terms.period = billing_interval(period) or_continue
-			terms.period_count = api.Product_SubscriptionOffer_period_count(value)
-			terms.price = api.Product_SubscriptionOffer_price(value) or_continue
-			{
-				context.allocator = caller
-				terms.display_price = api.Product_SubscriptionOffer_display_price(value) or_return
-			}
-			return terms, true
+			context.allocator = caller
+			terms := read_offer_terms(value) or_return
+			return Introductory_Offer(terms), true
 		}
 		return nil, false
+	}
+
+	// A product without promotional offers returns an empty slice and true.
+	// The caller owns the slice and both strings in each offer.
+	@(require_results)
+	Product_promotional_offers :: proc(product: Product) -> (offers: []Promotional_Offer, ok: bool) #optional_ok {
+		if product == nil { return nil, false }
+		caller := context.allocator
+		buffer: [1024]byte = ---
+		arena := mem.Arena{data = buffer[:]}
+		allocators := [2]mem.Allocator{swift.value_arena_allocator(&arena), caller}
+		for scratch in allocators {
+			context.allocator = scratch
+			info := api.Product_subscription(product) or_continue
+			defer api.Optional_Product_SubscriptionInfo_destroy(info)
+			subscription, present := info.?
+			if !present { return nil, true }
+			values := api.Product_SubscriptionInfo_promotional_offers(subscription) or_continue
+			if len(values) == 0 {
+				delete(values, scratch)
+				return nil, true
+			}
+			defer api.Array_Product_SubscriptionOffer_destroy(values, scratch)
+			context.allocator = caller
+			items, err := make([]Promotional_Offer, len(values))
+			if err != nil || raw_data(items) == nil { return nil, false }
+			defer if !ok { promotional_offers_destroy(items, caller) }
+			for value, i in values {
+				id := api.Product_SubscriptionOffer_id(value) or_return
+				items[i].id = id.? or_return
+				if items[i].id == "" { return nil, false }
+				items[i].terms = read_offer_terms(value) or_return
+			}
+			return items, true
+		}
+		return nil, false
+	}
+
+	promotional_offers_destroy :: proc(offers: []Promotional_Offer, allocator := context.allocator) {
+		for offer in offers {
+			delete(offer.id, allocator)
+			delete(offer.display_price, allocator)
+		}
+		delete(offers, allocator)
 	}
 
 	Subscription_State :: enum {
