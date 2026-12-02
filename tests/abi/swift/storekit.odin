@@ -71,6 +71,15 @@ subscription_changed :: proc(_: ^sk.Subscription_Watch, status: sk.Subscription_
 subscription_closed :: proc(_: ^sk.Subscription_Watch, _: sk.Listener_End) {}
 
 main :: proc() {
+	when #defined(sk.manage_subscriptions) {
+		dismissed :: proc(_: sk.Task, err: sk.Error) { sk.Error_destroy(err) }
+		management, opened := sk.manage_subscriptions(nil, dismissed)
+		assert(!opened && management == nil)
+		when ODIN_MINIMUM_OS_VERSION >= 17_00_00 {
+			management, opened = sk.manage_subscriptions(nil, "subscription-group", dismissed)
+			assert(!opened && management == nil)
+		}
+	}
 	when #defined(sk.watch_purchase_intents) {
 		intents: sk.Purchase_Intent_Watch
 		received :: proc(_: ^sk.Purchase_Intent_Watch, intent: sk.Purchase_Intent) {

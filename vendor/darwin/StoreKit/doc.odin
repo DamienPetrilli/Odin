@@ -537,6 +537,35 @@ effect at renewal. Read the verified current product after each change and
 apply its signed access deadline. The app supplies the two display procedures.
 [[Apple's subscription levels;https://developer.apple.com/help/app-store-connect/reference/in-app-purchases-and-subscriptions/auto-renewable-subscription-information]]
 
+**Manage subscriptions in the customer's iPad or iPhone window**
+
+Pass the scene that owns the tapped Manage button. On iOS 15 or later,
+`manage_subscriptions(scene, done)` opens the system sheet. From an iOS 17
+deployment target, pass the group ID to open that subscription group directly.
+The task retains the scene and copies the group ID when the call starts.
+
+```odin
+show_manage :: proc(window: ^UI.Window, product: sk.Product) -> bool {
+	scene := UI.Window_windowScene(window)
+	if scene == nil { return false }
+	group := sk.subscription_group_id(product) or_return
+	defer delete(group)
+	task := sk.manage_subscriptions(scene, group, manage_done) or_return
+	sk.task_release(task)
+	return true
+}
+
+manage_done :: proc(_: sk.Task, err: sk.Error) {
+	defer sk.Error_destroy(err)
+	if err != nil { show_management_error(); return }
+	refresh_subscriptions()
+}
+```
+
+The app supplies the error display and refresh procedures. After dismissal,
+read the verified subscription status to reflect the customer's selection.
+[[Apple's subscription management sheet;https://developer.apple.com/documentation/storekit/appstore/showmanagesubscriptions(in:)]]
+
 **Request a refund in the app**
 
 Use a verified transaction ID and present in the window that owns the Refund
