@@ -561,6 +561,24 @@ to annual billing. Compare levels only for products in the same group.
 `subscription_group_level` is available at deployment targets of iOS 16.4
 and macOS 13.3 or later. An unavailable rank returns `ok == false`.
 
+At the same deployment targets, read the localized heading once when building
+the catalog. Key the plans by `subscription_group_id`. Different groups can
+have the same display name, and the same group can have different names in
+different languages.
+
+```odin
+show_group_heading :: proc(product: sk.Product) -> bool {
+	name := sk.subscription_group_display_name(product) or_return
+	defer delete(name)
+	if name != "" { draw_heading(name) }
+	return true
+}
+```
+
+A subscription without a group localization can return an empty name with a
+successful read. A product without subscription information returns `ok == false`.
+[[Apple's group display name;https://developer.apple.com/documentation/storekit/product/subscriptioninfo/groupdisplayname]]
+
 ```odin
 show_plan_change :: proc(status: sk.Subscription_Status) -> bool {
 	current, renewal := sk.subscription_products(status) or_return

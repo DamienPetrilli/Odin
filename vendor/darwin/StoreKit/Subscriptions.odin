@@ -67,18 +67,38 @@ when AVAILABLE {
 		)
 	}
 
+	@(private)
+	subscription_group_text :: proc(product: Product, $get: $F) -> (text: string, ok: bool) #optional_ok {
+		if product == nil { return }
+		caller := context.allocator
+		buffer: [512]byte = ---
+		arena := mem.Arena{data = buffer[:]}
+		allocators := [2]mem.Allocator{swift.value_arena_allocator(&arena), caller}
+		for scratch in allocators {
+			context.allocator = scratch
+			info := api.Product_subscription(product) or_continue
+			defer api.Optional_Product_SubscriptionInfo_destroy(info)
+			value := info.? or_return
+			context.allocator = caller
+			return get(value)
+		}
+		return
+	}
+
 	// The caller owns the returned string.
 	@(require_results)
 	subscription_group_id :: proc(product: Product) -> (id: string, ok: bool) #optional_ok {
-		if product == nil { return "", false }
-		info := api.Product_subscription(product) or_return
-		defer api.Optional_Product_SubscriptionInfo_destroy(info)
-		value := info.? or_return
-		return api.Product_SubscriptionInfo_subscription_group_id(value)
+		return subscription_group_text(product, api.Product_SubscriptionInfo_subscription_group_id)
 	}
 
 	when (ODIN_PLATFORM_SUBTARGET == .Default && ODIN_MINIMUM_OS_VERSION >= 13_03_00) ||
 	     (ODIN_PLATFORM_SUBTARGET != .Default && ODIN_MINIMUM_OS_VERSION >= 16_04_00) {
+		// The caller owns the localized name. StoreKit may supply an empty name.
+		@(require_results)
+		subscription_group_display_name :: proc(product: Product) -> (name: string, ok: bool) #optional_ok {
+			return subscription_group_text(product, api.Product_SubscriptionInfo_group_display_name)
+		}
+
 		// Level 1 is the highest service level within a subscription group.
 		// StoreKit can report zero when the rank is unavailable.
 		@(require_results)
