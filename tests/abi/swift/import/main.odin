@@ -2,6 +2,7 @@ package swift_import_test
 
 foreign import fixture "swift:fixture/SwiftImportFixture"
 import swift "core:sys/darwin/Swift"
+import "core:strings"
 import "core:time"
 import "base:runtime"
 import cf "core:sys/darwin/CoreFoundation"
@@ -97,6 +98,26 @@ main :: proc() {
 		assert(increment(41) == 42)
 	}
 	assert(fixture.future_lookup_if_available() == nil)
+	assert(fixture.future_accept_if_available() == nil)
+	accept := fixture.accept_later_if_available()
+	assert((accept != nil) == fixture.has_versioned_increment())
+	if accept != nil {
+		done := false
+		context.user_ptr = &done
+		complete :: proc(_: swift.Task, err: fixture.Call_Error) {
+			assert(err == nil && pthread_main_np() == 1)
+			(cast(^bool)context.user_ptr)^ = true
+		}
+		text := strings.clone("A group retained across suspension")
+		task := accept(text, complete) or_else panic("Guarded async call")
+		delete(text)
+		defer swift.task_release(task)
+		begin := time.tick_now()
+		for !done {
+			cf.RunLoopRunInMode(cf.kRunLoopDefaultMode, 0.01, false)
+			assert(time.tick_since(begin) < 10*time.Second)
+		}
+	}
 	#assert(!#defined(fixture.lookup_future_text_if_available))
 	lookup := fixture.lookup_text_if_available()
 	assert((lookup != nil) == fixture.has_versioned_increment())

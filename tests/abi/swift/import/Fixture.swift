@@ -133,6 +133,15 @@ public func lookupText(_ value: UInt64) async throws -> TextValue? {
 @available(macOS 99, iOS 99, *)
 public func futureLookup() async throws -> TextValue? { nil }
 
+@available(macOS 15.1, iOS 18.4, *)
+@MainActor public func acceptLater(_ text: String) async throws {
+	await Task.yield()
+	precondition(text == "A group retained across suspension")
+}
+
+@available(macOS 99, iOS 99, *)
+@MainActor public func futureAccept(_ text: String) async throws {}
+
 @available(macOS 99, iOS 99, *)
 public struct FutureText { public let text: String }
 

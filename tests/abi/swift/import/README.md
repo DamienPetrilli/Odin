@@ -900,6 +900,10 @@ throw. The lookup checks both the entry point and the async frame descriptor
 before returning a callable procedure. A present procedure can still deliver
 an empty optional or a thrown error through its usual completion.
 
+Runtime lookup also supports async calls with no result when their binding
+manages a capture, such as a throwing call taking a UIKit scene and a String.
+The task retains the scene and copies the String before start returns.
+
 For synchronous nonthrowing `@backDeployed` declarations, Swift can supply
 a client-side implementation for older OS versions. On those deployment
 targets Odin includes the SDK’s dispatch function and its dependencies when

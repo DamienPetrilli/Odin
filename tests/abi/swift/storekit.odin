@@ -103,19 +103,17 @@ main :: proc() {
 		assert(!got_env && env == "")
 	}
 	when (ODIN_PLATFORM_SUBTARGET == .Default && ODIN_MINIMUM_OS_VERSION >= 15_00_00) ||
-	     (ODIN_PLATFORM_SUBTARGET != .Default && ODIN_MINIMUM_OS_VERSION >= 16_00_00) {
+	     ODIN_PLATFORM_SUBTARGET != .Default {
 		sheet_done :: proc(_: sk.Task, _: sk.Error) { panic("A failed redemption start cannot complete") }
-		redemption, presented := sk.present_offer_code_sheet(nil, sheet_done)
+		redemption, presented := sk.present_offer_code_sheet(nil, completion = sheet_done)
 		assert(!presented && redemption == nil)
 	}
 	when #defined(sk.manage_subscriptions) {
 		dismissed :: proc(_: sk.Task, err: sk.Error) { sk.Error_destroy(err) }
 		management, opened := sk.manage_subscriptions(nil, dismissed)
 		assert(!opened && management == nil)
-		when ODIN_MINIMUM_OS_VERSION >= 17_00_00 {
-			management, opened = sk.manage_subscriptions(nil, "subscription-group", dismissed)
-			assert(!opened && management == nil)
-		}
+		management, opened = sk.manage_subscriptions(in_ = nil, subscription_group_id = "subscription-group", completion = dismissed)
+		assert(!opened && management == nil)
 	}
 	when #defined(sk.watch_purchase_intents) {
 		intents: sk.Purchase_Intent_Watch

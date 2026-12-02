@@ -2290,14 +2290,17 @@ gb_internal bool swift_import_generate(Ast *node, SwiftImportPackage *pkg) {
 				            (!param.type.nominal || swift_import_kind(param.type, SwiftImportValue_String) ||
 				             swift_import_kind(param.type, SwiftImportValue_Opaque));
 			}
-			// A guarded async call needs both its entry and its frame descriptor.
-			// Resolve the optional's payload at the deployment floor as usual.
-			if (fn.is_async && supported && (!fn.owner || fn.is_static) && !fn.is_collection &&
-			    fn.result.nominal && fn.result.nominal->is_optional) {
-				auto payload = fn.result.nominal->argument;
-				eligible = payload && payload->declaration && !payload->is_template && !payload->argument;
+			// Only guard async signatures handled by the value-call emitter.
+			// The capture retains ObjC arguments and owns its Swift strings.
+			if (fn.is_async && supported && (!fn.owner || fn.is_static) && !fn.is_collection) {
+				bool void_call = !fn.result.odin && swift_import_needs_value_binding(fn);
+				auto optional = fn.result.nominal;
+				auto payload = optional && optional->is_optional ? optional->argument : nullptr;
+				eligible = void_call || (payload && payload->declaration && !payload->is_template && !payload->argument);
 				for (auto const &param : fn.parameters) {
-					eligible &= !param.type.nominal && !param.objc_borrow && param.borrow == SwiftImportBorrow_None;
+					bool scalar = !param.type.nominal && !param.objc_borrow;
+					bool captured = void_call && (param.objc_borrow || swift_import_kind(param.type, SwiftImportValue_String));
+					eligible &= (scalar || captured) && param.borrow == SwiftImportBorrow_None;
 				}
 			}
 			fn.rejection = deployment;

@@ -610,8 +610,10 @@ apply its signed access deadline. The app supplies the two display procedures.
 **Manage subscriptions in the customer's iPad or iPhone window**
 
 Pass the scene that owns the tapped Manage button. On iOS 15 or later,
-`manage_subscriptions(scene, done)` opens the system sheet. From an iOS 17
-deployment target, pass the group ID to open that subscription group directly.
+`manage_subscriptions(scene, done)` opens the system sheet. On iOS 17 or later,
+pass the group ID to open that subscription group directly. An app targeting
+iOS 15 can use both calls. The group overload returns `nil, false` on older
+systems. Use the general sheet when you want to offer management there.
 The task retains the scene and copies the group ID when the call starts.
 
 ```odin
@@ -645,8 +647,9 @@ Read the group again at launch to recover the same deadline after a restart.
 
 **Redeem an offer code**
 
-With a minimum deployment target of iOS 16, pass the window scene that owns
-the Redeem button. With a minimum of macOS 15, pass the presenting AppKit
+On iOS 16 or later, pass the window scene that owns the Redeem button. Apps
+targeting iOS 15 get `nil, false` on systems without the sheet.
+With a minimum of macOS 15, pass the presenting AppKit
 view controller to the same procedure.
 Keep the transaction listener running before presenting the sheet.
 

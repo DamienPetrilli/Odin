@@ -2,6 +2,7 @@
 #+vet tabs style semicolon
 package darwin_StoreKit
 
+import UI "vendor:darwin/UIKit"
 foreign import api "swift:StoreKit"
 
 @(private)
@@ -11,6 +12,15 @@ when AVAILABLE {
 	purchase :: api.Product_purchase
 	when ODIN_MINIMUM_OS_VERSION >= 16_00_00 {
 		present_offer_code_sheet :: api.AppStore_present_offer_code_redeem_sheet_in_
+	} else {
+		@(require_results)
+		present_offer_code_sheet :: proc(in_: ^UI.WindowScene, completion: proc(Task, Error)) -> (task: Task, ok: bool) #optional_ok {
+			when #defined(api.AppStore_present_offer_code_redeem_sheet_in_if_available) {
+				show := api.AppStore_present_offer_code_redeem_sheet_in_if_available()
+				if show != nil { return show(in_, completion) }
+			}
+			return nil, false
+		}
 	}
 	// Present Apple's subscription management sheet in the caller's window scene.
 	when ODIN_MINIMUM_OS_VERSION >= 17_00_00 {
@@ -19,7 +29,15 @@ when AVAILABLE {
 			api.AppStore_show_manage_subscriptions_in__subscription_group_id,
 		}
 	} else {
-		manage_subscriptions :: api.AppStore_show_manage_subscriptions_in_
+		manage_subscriptions :: proc{api.AppStore_show_manage_subscriptions_in_, manage_subscription_group}
+		@(private, require_results)
+		manage_subscription_group :: proc(in_: ^UI.WindowScene, subscription_group_id: string, completion: proc(Task, Error)) -> (task: Task, ok: bool) #optional_ok {
+			when #defined(api.AppStore_show_manage_subscriptions_in__subscription_group_id_if_available) {
+				show := api.AppStore_show_manage_subscriptions_in__subscription_group_id_if_available()
+				if show != nil { return show(in_, subscription_group_id, completion) }
+			}
+			return nil, false
+		}
 	}
 	when ODIN_MINIMUM_OS_VERSION >= 18_02_00 {
 		purchase_confirm_in :: api.Product_purchase_confirm_in_options
