@@ -9,6 +9,16 @@ foreign import api "swift:StoreKit"
 when AVAILABLE {
 	Transaction_Query :: enum { History, Entitlements }
 
+	// Reads the latest purchase for one product. An empty result means StoreKit
+	// supplied no record. The completion owns any verification value.
+	@(require_results)
+	latest_transaction :: proc(
+		product_id: string,
+		completion: proc(task: Task, item: Maybe(Verification), converted: bool),
+	) -> (task: Task, ok: bool) #optional_ok {
+		return api.Transaction_latest_for_(product_id, completion)
+	}
+
 	// Caller-owned and initially zero. Keep its address stable until on_closed.
 	Transaction_Scan :: struct {
 		listener:   Transaction_Listener,

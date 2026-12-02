@@ -1207,6 +1207,37 @@ when the mode is unknown. Use the ordinary purchase procedure for the selected
 product. [[Food Truck's StoreKit configuration;https://github.com/apple/sample-food-truck/blob/main/App/Store/Products.storekit]]
 [[Apple's group eligibility rules;https://developer.apple.com/documentation/storekit/product/subscriptioninfo/iseligibleforintrooffer(for:)]]
 
+**Look up a purchase by product ID**
+
+Use `latest_transaction` for one product on a purchase history screen. A
+successful lookup can return no record. A matching record can be revoked or
+expired. Use `.Entitlements` to decide what the customer can use today.
+
+```odin
+load_last_purchase :: proc(product_id: string) -> bool {
+	task := sk.latest_transaction(product_id, last_purchase_received) or_return
+	sk.task_release(task)
+	return true
+}
+
+last_purchase_received :: proc(_: sk.Task, item: Maybe(sk.Verification), converted: bool) {
+	if !converted { show_history_read_error(); return }
+	receipt, found := item.?
+	if !found { show_no_history_record(); return }
+	defer sk.Verification_destroy(receipt)
+	switch value in receipt {
+	case sk.Verified:   show_purchase_id(sk.Transaction_id(value.value))
+	case sk.Unverified: show_unverified_purchase()
+	case:               show_unknown_receipt()
+	}
+}
+```
+
+By default StoreKit omits finished consumables from this lookup unless they
+were refunded or revoked. Apps can opt into finished consumable history with
+`SKIncludeConsumableInAppPurchaseHistory` on systems that support that key.
+[[Apple's latest transaction lookup;https://developer.apple.com/documentation/storekit/transaction/latest(for:)]]
+
 **Test Ask to Buy**
 
 Pass the sandbox option to the same purchase procedure the Buy button uses.

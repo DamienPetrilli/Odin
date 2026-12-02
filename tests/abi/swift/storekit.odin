@@ -84,6 +84,8 @@ subscription_changed :: proc(_: ^sk.Subscription_Watch, status: sk.Subscription_
 subscription_closed :: proc(_: ^sk.Subscription_Watch, _: sk.Listener_End) {}
 
 main :: proc() {
+	latest, started_latest := sk.latest_transaction("test.product", nil)
+	assert(!started_latest && latest == nil)
 	simulations := [2]bool{false, true}
 	for simulate in simulations {
 		option, created := sk.simulate_ask_to_buy_in_sandbox(simulate)
