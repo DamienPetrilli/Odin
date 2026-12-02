@@ -357,6 +357,7 @@ Tier :: enum { None, Basic, Plus }
 
 Plan :: struct {
 	period:    sk.Subscription_Period,
+	tier:      Tier,
 	renews_to: Tier,
 }
 
@@ -368,9 +369,8 @@ tier_for :: proc(id: string) -> Tier {
 	return .None
 }
 
-monthly: [Tier]Plan
+monthly: map[u64]Plan // Keyed by the verified original transaction ID.
 refreshing, refresh_again: bool
-billing_retry: bool
 monthly_group: string // Owned by the app for its lifetime.
 
 refresh_monthly :: proc(product: sk.Product) -> bool {
@@ -404,50 +404,84 @@ received_status :: proc(_: sk.Task, items: []sk.Subscription_Status, err: sk.Err
 		}
 	}
 	if err != nil { return } // Keep the last verified deadline and retry.
-	next: [Tier]Plan
-	retrying := false
+	update_monthly(items)
+}
+
+update_monthly :: proc(items: []sk.Subscription_Status) -> bool {
+	if len(items) == 0 {
+		delete(monthly)
+		monthly = nil
+		return true
+	}
+	now := sk.current_store_date()
+	next, alloc_err := make(map[u64]Plan, len(items) + len(monthly))
+	if alloc_err != nil { return false }
+	published := false
+	defer if !published { delete(next) }
+	partial := false
 	for item in items {
-		p, ok := sk.subscription_period(item)
-		if !ok { return } // Preserve the snapshot on verification or conversion failure.
-		if p.in_billing_retry { retrying = true }
-		until := p.access_until.? or_continue
+		p, read_err := sk.read_subscription_period(item)
+		switch read_err {
+		case .None:
+		case .Unverified:
+			partial = true
+			continue
+		case .Unavailable: return false
+		}
+		// Record verified expiry or revocation even during a partial refresh.
+		next[p.original_id] = {period = p}
+		if !sk.subscription_active(p, now) { continue }
 		current, renewal, read := sk.subscription_products(item)
-		if !read { return }
+		if !read { return false }
 		defer delete(current)
 		renews_to := Tier.None
 		if preference, present := renewal.?; present {
 			renews_to = tier_for(preference)
 			delete(preference)
 		}
-		tier := tier_for(current)
-		if tier != .None && sk.subscription_active(p) && until > (next[tier].period.access_until.? or_else 0) {
-			next[tier] = {p, renews_to}
+		next[p.original_id] = {p, tier_for(current), renews_to}
+	}
+	if partial {
+		for id, plan in monthly {
+			_, refreshed := next[id]
+			if !refreshed && sk.subscription_active(plan.period, now) { next[id] = plan }
 		}
 	}
-	monthly, billing_retry = next, retrying
+	delete(monthly)
+	monthly = next
+	published = true
+	return true
 }
 
-active_tier :: proc() -> Tier {
-	if sk.subscription_active(monthly[.Plus].period)  { return .Plus }
-	if sk.subscription_active(monthly[.Basic].period) { return .Basic }
-	return .None
+active_plan :: proc() -> (best: Plan) {
+	now := sk.current_store_date()
+	for _, plan in monthly {
+		if !sk.subscription_active(plan.period, now) || plan.tier == .None { continue }
+		end := plan.period.access_until.? or_continue
+		best_end := best.period.access_until.? or_else 0
+		if plan.tier > best.tier || (plan.tier == best.tier && end > best_end) {
+			best = plan
+		}
+	}
+	return
 }
 
 has_monthly_access :: proc() -> bool {
-	return active_tier() != .None
+	return active_plan().tier != .None
 }
 
 monthly_label :: proc() -> string {
-	if tier := active_tier(); tier != .None {
-		plan := monthly[tier]
-		if plan.period.state == .Grace_Period { return "Update payment to keep access" }
+	if plan := active_plan(); plan.tier != .None {
+		if plan.period.state == .Grace_Period { return "Access continues during billing grace" }
 		if plan.period.will_renew && plan.period.price_increase == .Pending {
-			return "Review the price increase before renewal"
+			return "Price increase pending"
 		}
-		if tier == .Plus && plan.renews_to == .Basic { return "Plus until renewal, then Basic" }
+		if plan.tier == .Plus && plan.renews_to == .Basic { return "Plus until renewal, then Basic" }
 		return "Renews automatically" if plan.period.will_renew else "Access until period ends"
 	}
-	if billing_retry { return "Update payment to restore access" }
+	for _, plan in monthly {
+		if plan.period.in_billing_retry { return "Payment retry in progress" }
+	}
 	return "Subscribe"
 }
 ```
@@ -484,8 +518,9 @@ watch_closed :: proc(_: ^sk.Subscription_Watch, end: sk.Listener_End) {
 ```
 
 Call `stop_subscription_watch(&subscription_watch)` when closing the store.
-Keep its storage alive through `watch_closed`. Keep the transaction listener
-running for purchases that still need delivery.
+Keep its storage alive through `watch_closed`. Release `monthly` and the
+owned `monthly_group` string after outstanding refresh callbacks have drained.
+Keep the transaction listener running for purchases that still need delivery.
 
 `paid_until` is the signed transaction expiry. During billing grace,
 `access_until` uses the verified grace deadline. `in_billing_retry` reflects the signed renewal info
@@ -505,8 +540,16 @@ notification without requiring explicit consent.
 Billing retry outside grace,
 revocation, a superseded product, expiry, and an unfamiliar state grant no
 access. A group may contain multiple statuses through Family Sharing. The example
-keeps the latest active deadline for each known tier. To gate a Plus feature,
-check `active_tier() == .Plus`. Pass the selected catalog product to
+uses the highest active tier, then its latest deadline. A rejected signature
+cannot grant or extend access. Other verified grants still take effect. On a
+partial response the app carries forward a previously verified grant only to
+its original deadline, unless a verified status has replaced it. A complete
+empty response clears the cache. To gate a Plus feature, check
+`active_plan().tier == .Plus`. Use the verified transaction's ownership
+before asking the viewer to update a payment method for a shared purchase.
+[[Testing Family Sharing;https://developer.apple.com/documentation/storekit/testing-family-sharing]]
+
+Pass the selected catalog product to
 `sk.purchase` for either change. After the purchase, read the verified group
 status again. Only the current product grants its tier. The renewal preference
 can name a different product for the next period, or be nil when renewal is off.

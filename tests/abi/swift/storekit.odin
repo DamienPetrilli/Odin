@@ -127,6 +127,8 @@ main :: proc() {
 	sk.stop_subscription_watch(&subscriptions)
 	_, verified := sk.subscription_period(nil)
 	assert(!verified)
+	_, period_err := sk.read_subscription_period(nil)
+	assert(period_err == .Unavailable)
 	offer, read := sk.Product_introductory_offer(nil)
 	assert(!read && offer == nil)
 	id, country, has_store := sk.storefront_details(nil)

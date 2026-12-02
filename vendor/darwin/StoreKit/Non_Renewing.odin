@@ -29,7 +29,8 @@ when AVAILABLE {
 	// a trusted clock or to evaluate a specific instant.
 	non_renewing_active :: proc{non_renewing_active_now, non_renewing_active_at}
 
-	@(private)
+	// Read the device clock in StoreKit's date units. Capture it once when
+	// comparing several grants at the same instant.
 	current_store_date :: proc() -> swift.Date {
 		// Swift counts seconds from 2001-01-01 00:00:00 UTC.
 		ns := time.to_unix_nanoseconds(time.now())

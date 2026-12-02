@@ -262,50 +262,76 @@ when AVAILABLE {
 	// Borrow a status and verify both signed values. The result owns no storage.
 	@(require_results)
 	subscription_period :: proc(status: Subscription_Status) -> (period: Subscription_Period, ok: bool) #optional_ok {
-		if status == nil { return {}, false }
+		value, err := read_subscription_period(status)
+		return value, err == .None
+	}
+
+	Subscription_Period_Error :: enum { None, Unverified, Unavailable }
+
+	// Unverified means StoreKit could not verify the transaction or renewal
+	// information. Unavailable means Odin could not read the status.
+	@(require_results)
+	read_subscription_period :: proc(status: Subscription_Status) -> (period: Subscription_Period, err: Subscription_Period_Error) {
+		if status == nil { return {}, .Unavailable }
 		// Both signed values are consumed before returning the scalar snapshot.
 		// Swift supplies their layouts. Larger layouts use the caller's allocator.
 		{
 			buffer: [3 * 1024]byte = ---
 			arena := mem.Arena{data = buffer[:]}
 			context.allocator = swift.value_arena_allocator(&arena)
-			period, ok = read_subscription_period(status)
-			if ok { return }
+			period, err = subscription_period_from_status(status)
+			if err != .Unavailable { return }
 		}
-		return read_subscription_period(status)
+		return subscription_period_from_status(status)
 	}
 
 	@(private)
-	read_subscription_period :: proc(status: Subscription_Status) -> (period: Subscription_Period, ok: bool) #optional_ok {
-		tx_result := api.Product_SubscriptionInfo_Status_transaction(status) or_return
+	subscription_period_from_status :: proc(status: Subscription_Status) -> (Subscription_Period, Subscription_Period_Error) {
+		tx_result, read := api.Product_SubscriptionInfo_Status_transaction(status)
+		if !read { return {}, .Unavailable }
 		defer Verification_destroy(tx_result)
-		tx := tx_result.(Verified) or_return
-		renewal_result := api.Product_SubscriptionInfo_Status_renewal_info(status) or_return
+		tx, verified := tx_result.(Verified)
+		if !verified {
+			_, rejected := tx_result.(Unverified)
+			return {}, .Unverified if rejected else .Unavailable
+		}
+		renewal_result, read_renewal := api.Product_SubscriptionInfo_Status_renewal_info(status)
+		if !read_renewal { return {}, .Unavailable }
 		defer api.VerificationResult_Product_SubscriptionInfo_RenewalInfo_destroy(renewal_result)
-		renewal := renewal_result.(api.VerificationResult_Product_SubscriptionInfo_RenewalInfo_Verified) or_return
-		expiry := Transaction_expiration_date(tx.value) or_return
+		info, verified_renewal := renewal_result.(api.VerificationResult_Product_SubscriptionInfo_RenewalInfo_Verified)
+		if !verified_renewal {
+			_, rejected := renewal_result.(api.VerificationResult_Product_SubscriptionInfo_RenewalInfo_Unverified)
+			return {}, .Unverified if rejected else .Unavailable
+		}
+		p, ok := period_from_verified(status, tx.value, info.value)
+		return p, .None if ok else .Unavailable
+	}
+
+	@(private)
+	period_from_verified :: proc(status: Subscription_Status, tx: Transaction, renewal: api.Product_SubscriptionInfo_RenewalInfo) -> (period: Subscription_Period, ok: bool) #optional_ok {
+		expiry := Transaction_expiration_date(tx) or_return
 		paid_until := expiry.? or_return
-		starts_at := Transaction_purchase_date(tx.value) or_return
+		starts_at := Transaction_purchase_date(tx) or_return
 		state := renewal_state(status) or_return
-		revoked := Transaction_revocation_date(tx.value) or_return
+		revoked := Transaction_revocation_date(tx) or_return
 		period = {
-			transaction_id   = Transaction_id(tx.value),
-			original_id      = api.Transaction_original_id(tx.value),
+			transaction_id   = Transaction_id(tx),
+			original_id      = api.Transaction_original_id(tx),
 			state            = state,
-			will_renew       = api.Product_SubscriptionInfo_RenewalInfo_will_auto_renew(renewal.value),
-			in_billing_retry = api.Product_SubscriptionInfo_RenewalInfo_is_in_billing_retry(renewal.value),
+			will_renew       = api.Product_SubscriptionInfo_RenewalInfo_will_auto_renew(renewal),
+			in_billing_retry = api.Product_SubscriptionInfo_RenewalInfo_is_in_billing_retry(renewal),
 			starts_at        = starts_at,
 			paid_until       = paid_until,
 		}
-		switch api.Product_SubscriptionInfo_RenewalInfo_price_increase_status(renewal.value) {
+		switch api.Product_SubscriptionInfo_RenewalInfo_price_increase_status(renewal) {
 		case .NoIncreasePending: period.price_increase = .None
 		case .Pending:           period.price_increase = .Pending
 		case .Agreed:            period.price_increase = .Agreed
 		}
-		if revoked == nil && !api.Transaction_is_upgraded(tx.value) {
+		if revoked == nil && !api.Transaction_is_upgraded(tx) {
 			#partial switch state {
 			case .Subscribed:   period.access_until = paid_until
-			case .Grace_Period: period.access_until = api.Product_SubscriptionInfo_RenewalInfo_grace_period_expiration_date(renewal.value) or_return
+			case .Grace_Period: period.access_until = api.Product_SubscriptionInfo_RenewalInfo_grace_period_expiration_date(renewal) or_return
 			}
 		}
 		return period, true
