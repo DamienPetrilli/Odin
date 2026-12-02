@@ -4,8 +4,30 @@
 package darwin_StoreKit
 
 import "core:testing"
+foreign import api "swift:StoreKit"
 
 when AVAILABLE {
+	@(test)
+	test_promotional_offer_options :: proc(t: ^testing.T) {
+		items: []api.Product_PurchaseOption
+		ok: bool
+		items, ok = promotional_offer_options("returning", "")
+		testing.expect(t, !ok && items == nil)
+		items, ok = promotional_offer_options("", "token")
+		testing.expect(t, !ok && items == nil)
+		items, ok = promotional_offer_options("returning", "token")
+		defer purchase_options_destroy(items)
+		when #defined(api.Product_PurchaseOption_promotional_offer_compact_jws) {
+			native, read := api.Product_PurchaseOption_promotional_offer_compact_jws("returning", "token")
+			defer api.Array_Product_PurchaseOption_destroy(native)
+			testing.expect(t, read && len(items) == len(native))
+			testing.expect(t, ok && len(items) > 0)
+			for item in items { testing.expect(t, item != nil) }
+		} else {
+			testing.expect(t, !ok && items == nil)
+		}
+	}
+
 	@(test)
 	test_parse_offer_period :: proc(t: ^testing.T) {
 		examples := [?]struct {text: string, period: Billing_Interval}{

@@ -915,6 +915,32 @@ If another intent arrives while a purchase sheet is open, serialize the
 requests in the app. Use the verified transaction ID to deduplicate delivery.
 [[Apple's promoted purchases;https://developer.apple.com/documentation/storekit/supporting-promoted-in-app-purchases-in-your-app]]
 
+**Buy a subscription with a signed promotional offer**
+
+Ask your server to sign the offer for the selected product and customer.
+Pass the offer identifier and compact JWS through unchanged. StoreKit supplies
+the complete set of purchase options. The purchase call copies them before it
+returns, so the caller can release the slice immediately after starting the call.
+Option construction returns `false` when the selected Swift SDK lacks the
+compact JWS constructor.
+
+```odin
+buy_promotional_offer :: proc(product: sk.Product, offer_id, compact_jws: string) -> bool {
+	options := sk.promotional_offer_options(offer_id, compact_jws) or_return
+	defer sk.purchase_options_destroy(options)
+	task := sk.purchase(product, options, purchased) or_return
+	sk.task_release(task)
+	return true
+}
+```
+
+Use the verified transaction in `purchased` to deliver the subscription.
+Before displaying a discount as redeemed, read `Transaction_offer` and match
+both `.Promotional` and the offer identifier. A regular purchase can also
+produce a verified transaction.
+If the signature expires, request a fresh signature before retrying the offer.
+[[Apple's promotional offer purchase options;https://developer.apple.com/documentation/storekit/product/purchaseoption/promotionaloffer(_:compactjws:)]]
+
 **Buy credit packs for a signed-in account**
 
 Pass the stable UUID your app assigned to the account. Release the two options

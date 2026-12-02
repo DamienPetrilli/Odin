@@ -23,6 +23,28 @@ when AVAILABLE {
 		if units < 1 || units > 10 { return nil, false }
 		return api.Product_PurchaseOption_quantity(units)
 	}
+
+	// Pass all returned options to purchase. StoreKit checks the server signature during purchase.
+	@(require_results)
+	promotional_offer_options :: proc(offer_id, compact_jws: string) -> (options: []Purchase_Option, ok: bool) #optional_ok {
+		when #defined(api.Product_PurchaseOption_promotional_offer_compact_jws) {
+			if offer_id == "" || compact_jws == "" { return nil, false }
+			items := api.Product_PurchaseOption_promotional_offer_compact_jws(offer_id, compact_jws) or_return
+			if len(items) != 0 { return items, true }
+			purchase_options_destroy(items)
+		}
+		return nil, false
+	}
+
+	// Releases an owned options slice and its elements using the allocator that created it.
+	purchase_options_destroy :: proc(items: []Purchase_Option, allocator := context.allocator) {
+		when #defined(api.Array_Product_PurchaseOption_destroy) {
+			api.Array_Product_PurchaseOption_destroy(items, allocator)
+		} else {
+			for item in items { Purchase_Option_destroy(item) }
+			delete(items, allocator)
+		}
+	}
 }
 
 when (ODIN_PLATFORM_SUBTARGET == .Default && ODIN_MINIMUM_OS_VERSION >= 14_04_00) ||
