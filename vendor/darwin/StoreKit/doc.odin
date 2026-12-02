@@ -631,6 +631,13 @@ manage_done :: proc(_: sk.Task, err: sk.Error) {
 ```
 
 This uses `monthly_group` and `refresh_group` from the Basic and Plus example.
+On iPad, two windows can have management sheets open at the same time. Get the
+scene from each tapped button's window. If dismissal updates that window's UI,
+store the returned task in its window state. In the completion, match the task
+to the window, clear it and release the owned handle. The other window can
+keep its sheet open. The example releases the handle at start because both
+windows refresh the same subscription group.
+
 After a customer turns off renewal, `period.will_renew` becomes false while
 `sk.subscription_active(period)` stays true through the remaining paid time.
 Read the group again at launch to recover the same deadline after a restart.
