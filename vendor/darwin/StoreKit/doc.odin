@@ -1095,6 +1095,37 @@ Compare the Odin callbacks above with Apple's
 [[current entitlements;https://developer.apple.com/documentation/storekit/transaction/currententitlements]]
 and [[customer-initiated restore;https://developer.apple.com/documentation/storekit/appstore/sync()]].
 
+**Forward a signed subscription renewal**
+
+A subscription status contains two signed records. Its transaction describes
+the purchase. Its renewal information describes what StoreKit expects for the
+next billing period. In a subscription watch callback, read the renewal record
+when the server needs it. The app supplies the queue and retry procedures.
+`enqueue_renewal` copies the text before returning.
+
+```odin
+renewal_changed :: proc(_: ^sk.Subscription_Watch, status: sk.Subscription_Status) {
+	signed, err := sk.verified_renewal_jws(status)
+	switch err {
+	case .None:
+		defer delete(signed)
+		if !enqueue_renewal(signed) { schedule_renewal_retry() }
+	case .Unverified:
+		return // Keep the last verified record.
+	case .Unavailable:
+		schedule_renewal_retry()
+	}
+}
+```
+
+The server verifies the original compact string with
+`verifyAndDecodeRenewalInfo`. An updated renewal preference can arrive before
+the customer pays for a new period. Use the verified transaction and access
+deadline to grant service. To inspect the signature locally, obtain
+`Subscription_Status_renewal_info(status)`, defer `Renewal_Verification_destroy`,
+and read the header, payload, signed bytes or signature individually.
+[[Apple's signed renewal format;https://developer.apple.com/documentation/appstoreserverapi/jwsrenewalinfo]]
+
 **Recover a signed purchase for your server**
 
 A customer buys three months at an introductory price and then renews at the

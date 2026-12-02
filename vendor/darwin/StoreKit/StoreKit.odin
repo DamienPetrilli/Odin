@@ -130,9 +130,6 @@ when AVAILABLE {
 	Refund_Failed        :: api.Transaction_RefundRequestError_Failed
 	Refund_Error_Unknown :: api.Transaction_RefundRequestError_Unknown
 
-	can_make_payments :: api.AppStore_can_make_payments
-	restore           :: api.AppStore_sync
-
 	Verification         :: api.VerificationResult_Transaction
 	// The caller owns the compact signed text and releases it with delete.
 	Verification_jws     :: api.VerificationResult_Transaction_jws_representation

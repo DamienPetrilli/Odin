@@ -4,6 +4,11 @@ package darwin_StoreKit
 
 foreign import api "swift:StoreKit"
 
+when AVAILABLE {
+	can_make_payments :: api.AppStore_can_make_payments
+	restore           :: api.AppStore_sync
+}
+
 when (ODIN_PLATFORM_SUBTARGET == .Default && ODIN_MINIMUM_OS_VERSION >= 13_00_00) ||
      (ODIN_PLATFORM_SUBTARGET != .Default && ODIN_MINIMUM_OS_VERSION >= 16_00_00) {
 	// Both calls deliver an owned verification and error to the completion.

@@ -8,10 +8,11 @@ import swift "core:sys/darwin/Swift"
 foreign import api "swift:StoreKit"
 
 when AVAILABLE {
-	Subscription_Status             :: api.Product_SubscriptionInfo_Status
-	Subscription_Status_transaction :: api.Product_SubscriptionInfo_Status_transaction
-	subscription_statuses           :: api.Product_SubscriptionInfo_status_for_
-	subscription_statuses_destroy   :: api.Array_Product_SubscriptionInfo_Status_destroy
+	Subscription_Status              :: api.Product_SubscriptionInfo_Status
+	Subscription_Status_transaction  :: api.Product_SubscriptionInfo_Status_transaction
+	Subscription_Status_renewal_info :: api.Product_SubscriptionInfo_Status_renewal_info
+	subscription_statuses            :: api.Product_SubscriptionInfo_status_for_
+	subscription_statuses_destroy    :: api.Array_Product_SubscriptionInfo_Status_destroy
 
 	// Zero-initialize and keep at a stable address through on_closed.
 	Subscription_Watch :: struct {
@@ -247,9 +248,9 @@ when AVAILABLE {
 	@(require_results)
 	subscription_products :: proc(status: Subscription_Status) -> (current: string, renewal: Maybe(string), ok: bool) {
 		if status == nil { return "", nil, false }
-		result := api.Product_SubscriptionInfo_Status_renewal_info(status) or_return
-		defer api.VerificationResult_Product_SubscriptionInfo_RenewalInfo_destroy(result)
-		info := result.(api.VerificationResult_Product_SubscriptionInfo_RenewalInfo_Verified) or_return
+		result := Subscription_Status_renewal_info(status) or_return
+		defer Renewal_Verification_destroy(result)
+		info := result.(Verified_Renewal) or_return
 		id := api.Product_SubscriptionInfo_RenewalInfo_current_product_id(info.value) or_return
 		preference, converted := api.Product_SubscriptionInfo_RenewalInfo_auto_renew_preference(info.value)
 		if !converted {
@@ -266,7 +267,58 @@ when AVAILABLE {
 		return value, err == .None
 	}
 
-	Subscription_Period_Error :: enum { None, Unverified, Unavailable }
+	Subscription_Read_Error   :: enum { None, Unverified, Unavailable }
+	Subscription_Period_Error :: Subscription_Read_Error
+
+	Renewal_Verification         :: api.VerificationResult_Product_SubscriptionInfo_RenewalInfo
+	Renewal_Verification_copy    :: api.VerificationResult_Product_SubscriptionInfo_RenewalInfo_copy
+	Renewal_Verification_destroy :: api.VerificationResult_Product_SubscriptionInfo_RenewalInfo_destroy
+	Verified_Renewal             :: api.VerificationResult_Product_SubscriptionInfo_RenewalInfo_Verified
+	Unverified_Renewal           :: api.VerificationResult_Product_SubscriptionInfo_RenewalInfo_Unverified
+
+	// Each successful read returns independent Odin storage. The signature
+	// applies to signed_data, the encoded header and payload joined by a dot.
+	Renewal_Verification_jws            :: api.VerificationResult_Product_SubscriptionInfo_RenewalInfo_jws_representation
+	Renewal_Verification_header_data    :: api.VerificationResult_Product_SubscriptionInfo_RenewalInfo_header_data
+	Renewal_Verification_payload_data   :: api.VerificationResult_Product_SubscriptionInfo_RenewalInfo_payload_data
+	Renewal_Verification_signature_data :: api.VerificationResult_Product_SubscriptionInfo_RenewalInfo_signature_data
+	Renewal_Verification_signed_data    :: api.VerificationResult_Product_SubscriptionInfo_RenewalInfo_signed_data
+	Renewal_Verification_signed_date    :: api.VerificationResult_Product_SubscriptionInfo_RenewalInfo_signed_date
+	Renewal_Verification_device_verification       :: api.VerificationResult_Product_SubscriptionInfo_RenewalInfo_device_verification
+	Renewal_Verification_device_verification_nonce :: api.VerificationResult_Product_SubscriptionInfo_RenewalInfo_device_verification_nonce
+
+	// A Verified_Renewal borrows its value until the verification is destroyed.
+	Renewal_Info                         :: api.Product_SubscriptionInfo_RenewalInfo
+	Renewal_Info_copy                    :: api.Product_SubscriptionInfo_RenewalInfo_copy
+	Renewal_Info_destroy                 :: api.Product_SubscriptionInfo_RenewalInfo_destroy
+	Renewal_Info_original_transaction_id :: api.Product_SubscriptionInfo_RenewalInfo_original_transaction_id
+	Renewal_Info_json_representation     :: api.Product_SubscriptionInfo_RenewalInfo_json_representation
+
+	// Borrow the status and return the verified renewal as an owned Odin string.
+	@(require_results)
+	verified_renewal_jws :: proc(status: Subscription_Status) -> (signed: string, err: Subscription_Read_Error) {
+		if status == nil { return "", .Unavailable }
+		caller := context.allocator
+		buffer: [1024]byte = ---
+		arena := mem.Arena{data = buffer[:]}
+		allocators := [2]mem.Allocator{swift.value_arena_allocator(&arena), caller}
+		for scratch in allocators {
+			context.allocator = scratch
+			item := Subscription_Status_renewal_info(status) or_continue
+			defer Renewal_Verification_destroy(item)
+			switch _ in item {
+			case Verified_Renewal:
+				context.allocator = caller
+				value, copied := Renewal_Verification_jws(item)
+				if copied { return value, .None }
+			case Unverified_Renewal:
+				return "", .Unverified
+			case:
+			}
+			return "", .Unavailable
+		}
+		return "", .Unavailable
+	}
 
 	// Unverified means StoreKit could not verify the transaction or renewal
 	// information. Unavailable means Odin could not read the status.
@@ -295,12 +347,12 @@ when AVAILABLE {
 			_, rejected := tx_result.(Unverified)
 			return {}, .Unverified if rejected else .Unavailable
 		}
-		renewal_result, read_renewal := api.Product_SubscriptionInfo_Status_renewal_info(status)
+		renewal_result, read_renewal := Subscription_Status_renewal_info(status)
 		if !read_renewal { return {}, .Unavailable }
-		defer api.VerificationResult_Product_SubscriptionInfo_RenewalInfo_destroy(renewal_result)
-		info, verified_renewal := renewal_result.(api.VerificationResult_Product_SubscriptionInfo_RenewalInfo_Verified)
+		defer Renewal_Verification_destroy(renewal_result)
+		info, verified_renewal := renewal_result.(Verified_Renewal)
 		if !verified_renewal {
-			_, rejected := renewal_result.(api.VerificationResult_Product_SubscriptionInfo_RenewalInfo_Unverified)
+			_, rejected := renewal_result.(Unverified_Renewal)
 			return {}, .Unverified if rejected else .Unavailable
 		}
 		p, ok := period_from_verified(status, tx.value, info.value)

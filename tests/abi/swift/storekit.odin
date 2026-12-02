@@ -66,6 +66,7 @@ watch_closed :: proc(_: ^sk.Storefront_Watch, _: sk.Listener_End) {}
 
 subscription_changed :: proc(_: ^sk.Subscription_Watch, status: sk.Subscription_Status) {
 	_, _ = sk.subscription_period(status)
+	if signed, err := sk.verified_renewal_jws(status); err == .None { delete(signed) }
 }
 
 subscription_closed :: proc(_: ^sk.Subscription_Watch, _: sk.Listener_End) {}
@@ -158,6 +159,8 @@ main :: proc() {
 	assert(!converted && reason == nil)
 	current, renewal, ok := sk.subscription_products(nil)
 	assert(!ok && current == "" && renewal == nil)
+	receipt, renewal_err := sk.verified_renewal_jws(nil)
+	assert(receipt == "" && renewal_err == .Unavailable)
 	when #defined(sk.subscription_group_level) {
 		rank, ranked := sk.subscription_group_level(nil)
 		assert(!ranked && rank == 0)
