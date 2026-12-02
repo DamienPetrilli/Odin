@@ -1207,6 +1207,28 @@ when the mode is unknown. Use the ordinary purchase procedure for the selected
 product. [[Food Truck's StoreKit configuration;https://github.com/apple/sample-food-truck/blob/main/App/Store/Products.storekit]]
 [[Apple's group eligibility rules;https://developer.apple.com/documentation/storekit/product/subscriptioninfo/iseligibleforintrooffer(for:)]]
 
+**Test Ask to Buy**
+
+Pass the sandbox option to the same purchase procedure the Buy button uses.
+The completion can receive `Purchase_Pending`. An approval may arrive on
+`.Updates` while the app runs or in `.Unfinished` after relaunch. Grant and
+finish the verified transaction once. A declined request leaves access unchanged.
+
+```odin
+request_test_purchase :: proc(product: sk.Product) -> bool {
+	option := sk.simulate_ask_to_buy_in_sandbox(true) or_return
+	defer sk.Purchase_Option_destroy(option)
+	task := sk.purchase(product, {option}, purchase_received) or_return
+	sk.task_release(task)
+	return true
+}
+```
+
+In a local Xcode test, enable Ask to Buy in the StoreKit configuration or set
+`SKTestSession.askToBuyEnabled`. Use the transaction manager or test session
+to approve or decline while the app is closed, then launch it again.
+[[Testing Ask to Buy in Xcode;https://developer.apple.com/documentation/storekit/testing-ask-to-buy-in-xcode]]
+
 **Other cases a store needs to handle**
 
 - **Catalog and pricing.** Match returned `Product_id` values to requested

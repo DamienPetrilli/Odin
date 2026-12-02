@@ -17,6 +17,9 @@ when AVAILABLE {
 	Purchase_Option_destroy :: api.Product_PurchaseOption_destroy
 	app_account_token       :: api.Product_PurchaseOption_app_account_token
 
+	// Requests Ask to Buy for a sandbox purchase. The caller owns the option.
+	simulate_ask_to_buy_in_sandbox :: api.Product_PurchaseOption_simulates_ask_to_buy_in_sandbox
+
 	// StoreKit accepts 1 through 10 units per purchase. The caller owns the option.
 	@(require_results)
 	purchase_quantity :: proc(units: int) -> (option: Purchase_Option, ok: bool) #optional_ok {

@@ -84,6 +84,12 @@ subscription_changed :: proc(_: ^sk.Subscription_Watch, status: sk.Subscription_
 subscription_closed :: proc(_: ^sk.Subscription_Watch, _: sk.Listener_End) {}
 
 main :: proc() {
+	simulations := [2]bool{false, true}
+	for simulate in simulations {
+		option, created := sk.simulate_ask_to_buy_in_sandbox(simulate)
+		assert(created && option != nil)
+		sk.Purchase_Option_destroy(option)
+	}
 	lookup, started_lookup := sk.subscription_status(0, nil)
 	assert(!started_lookup && lookup == nil)
 	options, made_offer := sk.promotional_offer_options("", "")
