@@ -957,6 +957,42 @@ produce a verified transaction.
 If the signature expires, request a fresh signature before retrying the offer.
 [[Apple's promotional offer purchase options;https://developer.apple.com/documentation/storekit/product/purchaseoption/promotionaloffer(_:compactjws:)]]
 
+**Offer a former subscriber a win-back price**
+
+Read a subscription status for the customer's group. StoreKit ranks the
+eligible IDs in the signed renewal information. The helper matches them with
+the product's catalog and checks the signed transaction's group. An empty
+match means there is no eligible offer to display for this product and status.
+The read requires iOS 18 or macOS 15.
+
+```odin
+show_win_back :: proc(product: sk.Product, status: sk.Subscription_Status) -> sk.Subscription_Read_Error {
+	item := sk.preferred_win_back_offer(product, status) or_return
+	if offer, present := item.?; present {
+		owned_product, ok := sk.Product_copy(product)
+		if !ok {
+			sk.win_back_offer_destroy(offer)
+			return .Unavailable
+		}
+		// The paywall owns both values until purchase starts or the button is dismissed.
+		show_win_back_button(owned_product, offer)
+	}
+	return .None
+}
+
+buy_win_back :: proc(product: sk.Product, offer: sk.Win_Back_Offer) -> bool {
+	task := sk.purchase(product, {offer.option}, purchased) or_return
+	sk.task_release(task)
+	return true
+}
+```
+
+Display `offer.display_price`, `offer.mode`, `offer.period` and
+`offer.period_count` from the same offer used for the button. Call
+`win_back_offer_destroy` once when releasing the owned offer. Use the
+verified purchase result and the signed offer ID when recording redemption.
+[[Apple's win-back merchandising guide;https://developer.apple.com/documentation/storekit/merchandising-win-back-offers-in-your-app]]
+
 **Buy credit packs for a signed-in account**
 
 Pass the stable UUID your app assigned to the account. Release the two options

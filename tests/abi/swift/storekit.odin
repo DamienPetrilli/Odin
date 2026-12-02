@@ -90,6 +90,8 @@ main :: proc() {
 	catalog, read_catalog := sk.Product_promotional_offers(nil)
 	assert(!read_catalog && catalog == nil)
 	sk.promotional_offers_destroy(catalog)
+	win_back, eligibility_err := sk.preferred_win_back_offer(nil, nil)
+	assert(eligibility_err == .Unavailable && win_back == nil)
 	when #defined(sk.app_transaction) {
 		app, requested := sk.app_transaction(nil)
 		assert(!requested && app == nil)
