@@ -50,6 +50,10 @@ scan_item :: proc(_: ^sk.Transaction_Scan, item: sk.Verification) {
 		code, converted := sk.Transaction_ownership(tx.value)
 		if !converted { return }
 		defer delete(string(code))
+		if why, read := sk.Transaction_reason(tx.value); read && why == .Unknown {
+			raw, got_code := sk.Transaction_reason_code(tx.value)
+			if got_code { delete(raw) }
+		}
 	}
 }
 
@@ -67,6 +71,12 @@ watch_closed :: proc(_: ^sk.Storefront_Watch, _: sk.Listener_End) {}
 subscription_changed :: proc(_: ^sk.Subscription_Watch, status: sk.Subscription_Status) {
 	_, _ = sk.subscription_period(status)
 	if signed, err := sk.verified_renewal_jws(status); err == .None { delete(signed) }
+	if renewal, read := sk.Subscription_Status_renewal_info(status); read {
+		defer sk.Renewal_Verification_destroy(renewal)
+		if v, trusted := renewal.(sk.Verified_Renewal); trusted {
+			_, _ = sk.Renewal_Info_expiration_reason(v.value)
+		}
+	}
 }
 
 subscription_closed :: proc(_: ^sk.Subscription_Watch, _: sk.Listener_End) {}

@@ -294,6 +294,32 @@ when AVAILABLE {
 	Renewal_Info_original_transaction_id :: api.Product_SubscriptionInfo_RenewalInfo_original_transaction_id
 	Renewal_Info_json_representation     :: api.Product_SubscriptionInfo_RenewalInfo_json_representation
 
+	// StoreKit may sign new integer codes. Absence and EXPIRATION_UNKNOWN are distinct.
+	Expiration_Reason :: distinct int
+	EXPIRATION_AUTO_RENEW_DISABLED         :: Expiration_Reason(1)
+	EXPIRATION_BILLING_ERROR               :: Expiration_Reason(2)
+	EXPIRATION_PRICE_INCREASE_NOT_ACCEPTED :: Expiration_Reason(3)
+	EXPIRATION_PRODUCT_UNAVAILABLE         :: Expiration_Reason(4)
+	EXPIRATION_UNKNOWN                     :: Expiration_Reason(5)
+
+	@(require_results)
+	Renewal_Info_expiration_reason :: proc(info: Renewal_Info) -> (reason: Maybe(Expiration_Reason), ok: bool) #optional_ok {
+		if info == nil { return nil, false }
+		buffer: [128]byte = ---
+		arena := mem.Arena{data = buffer[:]}
+		allocators := [2]mem.Allocator{swift.value_arena_allocator(&arena), context.allocator}
+		for scratch in allocators {
+			context.allocator = scratch
+			native := api.Product_SubscriptionInfo_RenewalInfo_expiration_reason(info) or_continue
+			defer api.Optional_Product_SubscriptionInfo_RenewalInfo_ExpirationReason_destroy(native)
+			if value, present := native.?; present {
+				return Expiration_Reason(api.Product_SubscriptionInfo_RenewalInfo_ExpirationReason_raw_value(value)), true
+			}
+			return nil, true
+		}
+		return nil, false
+	}
+
 	// Borrow the status and return the verified renewal as an owned Odin string.
 	@(require_results)
 	verified_renewal_jws :: proc(status: Subscription_Status) -> (signed: string, err: Subscription_Read_Error) {

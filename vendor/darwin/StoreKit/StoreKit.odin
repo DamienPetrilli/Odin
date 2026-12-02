@@ -219,6 +219,49 @@ when AVAILABLE {
 		return Ownership_Type(code), true
 	}
 
+	// Why StoreKit created this transaction.
+	Transaction_Reason :: enum { Unknown, Purchase, Renewal }
+
+	// The caller owns StoreKit's code, including spellings introduced by newer systems.
+	@(require_results)
+	Transaction_reason_code :: proc(tx: Transaction) -> (code: string, ok: bool) #optional_ok {
+		if tx == nil { return "", false }
+		when #defined(api.Transaction_reason) {
+			reason := api.Transaction_reason(tx) or_return
+			defer api.Transaction_Reason_destroy(reason)
+			return api.Transaction_Reason_raw_value(reason)
+		} else when #defined(api.Transaction_reason_string_representation) {
+			return api.Transaction_reason_string_representation(tx)
+		} else {
+			return "", false
+		}
+	}
+
+	@(private)
+	transaction_reason_from_code :: #force_inline proc "contextless" (code: string) -> Transaction_Reason {
+		switch code {
+		case "PURCHASE": return .Purchase
+		case "RENEWAL":  return .Renewal
+		}
+		return .Unknown
+	}
+
+	@(require_results)
+	Transaction_reason :: proc(tx: Transaction) -> (reason: Transaction_Reason, ok: bool) #optional_ok {
+		if tx == nil { return }
+		{
+			buffer: [128]byte = ---
+			arena := mem.Arena{data = buffer[:]}
+			context.allocator = swift.value_arena_allocator(&arena)
+			if code, read := #force_inline Transaction_reason_code(tx); read {
+				return transaction_reason_from_code(code), true
+			}
+		}
+		code := Transaction_reason_code(tx) or_return
+		defer delete(code)
+		return transaction_reason_from_code(code), true
+	}
+
 	// Classify a delivered or replayed transaction without fetching its product.
 	@(require_results)
 	Transaction_product_type :: proc(tx: Transaction) -> (kind: Product_Type, ok: bool) #optional_ok {

@@ -1126,6 +1126,33 @@ deadline to grant service. To inspect the signature locally, obtain
 and read the header, payload, signed bytes or signature individually.
 [[Apple's signed renewal format;https://developer.apple.com/documentation/appstoreserverapi/jwsrenewalinfo]]
 
+**Explain a renewal or an expiration**
+
+Read `Transaction_reason(tx)` on a verified transaction to distinguish a
+customer purchase (`.Purchase`) from an automatic charge (`.Renewal`).
+For an unfamiliar reason, `Transaction_reason_code(tx)` returns the original
+string. The caller owns that string. Before iOS 17 and macOS 14, Apple's
+back-deployed getter supplies `"PURCHASE"` when the receipt omits the field.
+Use verified transaction JSON when auditing whether the field was present.
+
+StoreKit records why a subscription expired on its verified renewal information.
+An active subscription can have auto-renew disabled and still have time left.
+Use the paid period and grace deadline to decide access. Read the expiration
+reason when explaining an expired subscription to the customer.
+
+```odin
+needs_payment_help :: proc(info: sk.Renewal_Info) -> (show: bool, ok: bool) {
+	reason := sk.Renewal_Info_expiration_reason(info) or_return
+	code, present := reason.?
+	return present && code == sk.EXPIRATION_BILLING_ERROR, true
+}
+```
+
+A successful read with an empty optional means StoreKit supplied no reason.
+`EXPIRATION_UNKNOWN` is a signed value. Future numeric values are preserved.
+[[Apple's expiration codes;https://developer.apple.com/documentation/appstoreserverapi/expirationintent]]
+[[Apple's transaction reasons;https://developer.apple.com/documentation/appstoreserverapi/transactionreason]]
+
 **Recover a signed purchase for your server**
 
 A customer buys three months at an introductory price and then renews at the
