@@ -2274,7 +2274,8 @@ gb_internal bool swift_import_generate(Ast *node, SwiftImportPackage *pkg) {
 			bool eligible = supported && (!fn.owner || fn.is_static || (fn.is_property && !fn.is_mutating)) && !fn.is_async && !fn.is_throwing &&
 			                !fn.tuple_result && !fn.tuple_fields.len &&
 			                (!fn.result.nominal || swift_import_kind(fn.result, SwiftImportValue_String) ||
-			                 swift_import_kind(fn.result, SwiftImportValue_Opaque));
+			                 swift_import_kind(fn.result, SwiftImportValue_Opaque) ||
+			                 (fn.is_property && swift_import_slice(fn.result.nominal)));
 			for (auto const &param : fn.parameters) {
 				eligible &= !param.objc_borrow && param.borrow == SwiftImportBorrow_None &&
 				            (!param.type.nominal || swift_import_kind(param.type, SwiftImportValue_String) ||

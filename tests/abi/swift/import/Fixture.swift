@@ -141,6 +141,15 @@ extension TextValue {
 
 	@available(macOS 99, iOS 99, *)
 	public var futureText: String { text }
+
+	@available(macOS 15.1, iOS 18.4, *)
+	public var promotedLabels: [String] { [text] }
+
+	@available(macOS 15.1, iOS 18.4, *)
+	public var promotedValues: [TextValue] { [self] }
+
+	@available(macOS 99, iOS 99, *)
+	public var futureLabels: [String] { [text] }
 }
 
 public func hasVersionedIncrement() -> Bool {

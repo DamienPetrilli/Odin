@@ -97,6 +97,11 @@ main :: proc() {
 		assert(increment(41) == 42)
 	}
 	assert(fixture.TextValue_future_text_if_available() == nil)
+	assert(fixture.TextValue_future_labels_if_available() == nil)
+	labels_of := fixture.TextValue_promoted_labels_if_available()
+	values_of := fixture.TextValue_promoted_values_if_available()
+	assert((labels_of != nil) == fixture.has_versioned_increment())
+	assert((values_of != nil) == fixture.has_versioned_increment())
 	read_promoted := fixture.TextValue_promoted_if_available()
 	select_value := fixture.TextValue_selected_if_available()
 	assert((read_promoted != nil) == fixture.has_versioned_increment())
@@ -108,7 +113,19 @@ main :: proc() {
 			selected := select_value(source) or_else panic("Selected value")
 			fixture.TextValue_destroy(source)
 			value := read_promoted(selected) or_else panic("Optional getter")
+			labels := labels_of(selected) or_else panic("String array getter")
+			values := values_of(selected) or_else panic("Value array getter")
 			fixture.TextValue_destroy(selected)
+			defer fixture.Array_TextValue_destroy(values)
+			defer {
+				for label in labels { delete(label) }
+				delete(labels)
+			}
+			assert(len(labels) == 1 && len(values) == 1)
+			assert(labels[0] == sample)
+			label := fixture.TextValue_text(values[0]) or_else panic("Array element")
+			defer delete(label)
+			assert(label == sample)
 			defer fixture.Optional_TextValue_destroy(value)
 			item, present := value.?
 			assert(present == (len(sample) != 0))
