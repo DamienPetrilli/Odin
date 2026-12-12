@@ -501,7 +501,7 @@ test_write_directory :: proc(t: ^testing.T) {
 	append(&expected, Write_Expect{name = "pre/", type = .Directory, method = .Store})
 	append(&expected, Write_Expect{name = "pre/a.txt", type = .Regular, content = transmute([]u8)string("alpha"), method = .Store})
 	append(&expected, Write_Expect{name = "pre/emptydir/", type = .Directory, method = .Store})
-	when ODIN_OS != .Windows {
+	when ODIN_OS != .Windows && ODIN_OS != .UEFI {
 		link, _ := os.join_path({root, "link"}, context.temp_allocator)
 		testing.expect_value(t, os.symlink("a.txt", link), nil)
 		append(&expected, Write_Expect{name = "pre/link", type = .Symlink, content = transmute([]u8)string("a.txt"), method = .Store, link = "a.txt"})
@@ -617,10 +617,7 @@ test_write_many :: proc(t: ^testing.T) {
 
 @(test)
 test_write_streamed :: proc(t: ^testing.T) {
-	when SLIM_TESTS {
-		return
-	}
-	SIZE :: 17 << 20
+	SIZE :: 1 << 20 when SLIM_TESTS else 17 << 20
 	random := write_random(SIZE, 3)
 	defer delete(random)
 	text := make([]u8, SIZE)
@@ -783,9 +780,6 @@ test_write_stream_memory :: proc(t: ^testing.T) {
 
 @(test)
 test_write_large :: proc(t: ^testing.T) {
-	when SLIM_TESTS {
-		return
-	}
 	SIZE :: 4_831_838_208
 	m := Memory_File{seekable = true}
 	defer delete(m.data)
@@ -807,9 +801,11 @@ test_write_large :: proc(t: ^testing.T) {
 	fi, find_err := zip.find(&r, "zeros.bin")
 	testing.expect(t, find_err == nil, "find zeros.bin")
 	testing.expect_value(t, fi.size, SIZE)
-	d: Discard
-	testing.expect_value(t, zip.extract(&r, fi.handle, discard_writer(&d)), nil)
-	testing.expect_value(t, d.count, SIZE)
+	when !SLIM_TESTS {
+		d: Discard
+		testing.expect_value(t, zip.extract(&r, fi.handle, discard_writer(&d)), nil)
+		testing.expect_value(t, d.count, SIZE)
+	}
 	_, after := zip.find(&r, "after.txt")
 	testing.expect(t, after == nil, "find after.txt")
 }

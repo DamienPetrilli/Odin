@@ -153,6 +153,15 @@ check_throwing_tuples :: proc() {
 	message := wide_err.(fixture.InspectionFailure).(fixture.InspectionFailure_Message)
 	assert(message.value_0 == "wide result" && message.value_1 == 37)
 	fixture.Call_Error_destroy(wide_err)
+
+	// Reuse the error slot across failure and success with a hidden tuple result,
+	// two expanded borrowed buffers and a trailing scalar.
+	values := [1]f64{0.5}
+	first, floating, signed, last, active, wide_err = fixture.checked_fields(values[:], words[1:], 2)
+	assert(first == 0 && floating == 0 && signed == 0 && last == 0 && !active && wide_err.(fixture.PlainFailure) == .Denied)
+	fixture.Call_Error_destroy(wide_err)
+	first, floating, signed, last, active, wide_err = fixture.checked_fields(values[:], words[1:], 1)
+	assert(first == 59 && floating == 0.5 && signed == 1 && last == 2 && active && wide_err == nil)
 }
 
 check_typed_errors :: proc() {

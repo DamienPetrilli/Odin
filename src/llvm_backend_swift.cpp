@@ -99,7 +99,7 @@ gb_internal LLVMValueRef lb_swift_error_slot(lbProcedure *p) {
 	LLVMInstructionRemoveFromParent(slot);
 	LLVMDisposeModule(donor);
 	LLVMBasicBlockRef block = LLVMGetInsertBlock(p->builder);
-	LLVMPositionBuilderAtEnd(p->builder, p->decl_block->block);
+	lb_position_before_decls_end(p);
 	LLVMInsertIntoBuilderWithName(p->builder, slot, "swift.error");
 	LLVMPositionBuilderAtEnd(p->builder, block);
 	p->swift_error_slot = slot;

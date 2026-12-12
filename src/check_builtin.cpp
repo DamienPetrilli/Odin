@@ -339,30 +339,21 @@ gb_internal bool check_builtin_objc_procedure(CheckerContext *c, Operand *operan
 			}
 
 			sel_type = t_objc_Class;
-		} else if (!is_operand_value(self) || !check_is_assignable_to(c, &self, t_objc_id)) {
+		} else if (!is_operand_value(self) ||
+		           !(check_is_assignable_to(c, &self, t_objc_id) || check_is_assignable_to(c, &self, t_objc_Class))) {
 			gbString e = expr_to_string(self.expr);
 			gbString t = type_to_string(self.type);
-			error(self.expr, "'%.*s' expected a type or value derived from intrinsics.objc_object, got '%s' of type %s", LIT(builtin_name), e, t);
+			error(self.expr, "'%.*s' expected a type or value derived from intrinsics.objc_object or intrinsics.objc_class, got '%s' of type %s", LIT(builtin_name), e, t);
 			gb_string_free(t);
 			gb_string_free(e);
 			return false;
 		} else if (!is_type_pointer(self.type)) {
 			gbString e = expr_to_string(self.expr);
 			gbString t = type_to_string(self.type);
-			error(self.expr, "'%.*s' expected a pointer of a value derived from intrinsics.objc_object, got '%s' of type %s", LIT(builtin_name), e, t);
+			error(self.expr, "'%.*s' expected a pointer of a value derived from intrinsics.objc_object or intrinsics.objc_class, got '%s' of type %s", LIT(builtin_name), e, t);
 			gb_string_free(t);
 			gb_string_free(e);
 			return false;
-		} else {
-			Type *type = type_deref(self.type);
-			if (!(type->kind == Type_Named &&
-			      type->Named.type_name != nullptr &&
-			      type->Named.type_name->TypeName.objc_class_name != "")) {
-				gbString t = type_to_string(type);
-				error(self.expr, "'%.*s' expected a named type with the attribute @(obj_class=<string>) , got type %s", LIT(builtin_name), t);
-				gb_string_free(t);
-				return false;
-			}
 		}
 
 
@@ -3197,6 +3188,17 @@ gb_internal bool check_builtin_procedure_directive(CheckerContext *c, Operand *o
 	return true;
 }
 
+gb_internal void check_type_only_operand(CheckerContext *c, Operand *o, Ast *expr, bool allow_type) {
+	bool prev_in_type_only_operand = c->in_type_only_operand;
+	c->in_type_only_operand = true;
+	if (allow_type) {
+		check_expr_or_type(c, o, expr);
+	} else {
+		check_expr(c, o, expr);
+	}
+	c->in_type_only_operand = prev_in_type_only_operand;
+}
+
 gb_internal bool check_builtin_procedure(CheckerContext *c, Operand *operand, Ast *call, i32 id, Type *type_hint) {
 	ast_node(ce, CallExpr, call);
 	if (ce->inlining != ProcInlining_none) {
@@ -3227,6 +3229,7 @@ gb_internal bool check_builtin_procedure(CheckerContext *c, Operand *operand, As
 	case BuiltinProc_align_of:
 	case BuiltinProc_offset_of:
 	case BuiltinProc_offset_of_by_string:
+	case BuiltinProc_type_of:
 	case BuiltinProc_type_info_of:
 	case BuiltinProc_typeid_of:
 	case BuiltinProc_len:
@@ -3474,7 +3477,7 @@ gb_internal bool check_builtin_procedure(CheckerContext *c, Operand *operand, As
 		}
 
 		Operand o = {};
-		check_expr_or_type(c, &o, ce->args[0]);
+		check_type_only_operand(c, &o, ce->args[0], true);
 		if (o.mode == Addressing_Invalid) {
 			return false;
 		}
@@ -3495,7 +3498,7 @@ gb_internal bool check_builtin_procedure(CheckerContext *c, Operand *operand, As
 	case BuiltinProc_align_of: {
 		// align_of :: proc(Type or expr) -> untyped int
 		Operand o = {};
-		check_expr_or_type(c, &o, ce->args[0]);
+		check_type_only_operand(c, &o, ce->args[0], true);
 		if (o.mode == Addressing_Invalid) {
 			return false;
 		}
@@ -3540,7 +3543,7 @@ gb_internal bool check_builtin_procedure(CheckerContext *c, Operand *operand, As
 			}
 
 			Operand x = {};
-			check_expr(c, &x, se->expr);
+			check_type_only_operand(c, &x, se->expr, false);
 			if (x.mode == Addressing_Invalid) {
 				return false;
 			}
@@ -3714,7 +3717,7 @@ gb_internal bool check_builtin_procedure(CheckerContext *c, Operand *operand, As
 		// type_of :: proc(val: Type) -> type(Type)
 		Ast *expr = ce->args[0];
 		Operand o = {};
-		check_expr_or_type(c, &o, expr);
+		check_type_only_operand(c, &o, expr, true);
 
 		// check_assignment(c, operand, nullptr, str_lit("argument of 'type_of'"));
 		if (o.mode == Addressing_Builtin) {
@@ -4623,7 +4626,7 @@ gb_internal bool check_builtin_procedure(CheckerContext *c, Operand *operand, As
 			// Okay
 		} else if (!is_type_ordered(type) || !(is_type_numeric(type) || is_type_string(type))) {
 			gbString type_str = type_to_string(original_type);
-			error(call, "Expected an ordered numeric type to 'min', got '%s'", type_str);
+			error(call, "Expected an ordered numeric or string type to 'min', got '%s'", type_str);
 			gb_string_free(type_str);
 			return false;
 		}
@@ -4725,7 +4728,7 @@ gb_internal bool check_builtin_procedure(CheckerContext *c, Operand *operand, As
 			if (!is_type_ordered(b.type) || !(is_type_numeric(b.type) || is_type_string(b.type))) {
 				gbString type_str = type_to_string(b.type);
 				error(call,
-				      "Expected an ordered numeric type to 'min', got '%s'",
+				      "Expected an ordered numeric or string type to 'min', got '%s'",
 				      type_str);
 				gb_string_free(type_str);
 				return false;
@@ -4786,6 +4789,7 @@ gb_internal bool check_builtin_procedure(CheckerContext *c, Operand *operand, As
 			operand->value = value;
 		} else {
 			operand->mode = Addressing_Value;
+			add_comparison_procedure_dependency(c, Token_Lt, operands[0].type, operands[0].type);
 		}
 		operand->type = operands[0].type;
 		break;
@@ -4813,7 +4817,7 @@ gb_internal bool check_builtin_procedure(CheckerContext *c, Operand *operand, As
 			// Okay
 		} else if (!is_type_ordered(type) || !(is_type_numeric(type) || is_type_string(type))) {
 			gbString type_str = type_to_string(original_type);
-			error(call, "Expected an ordered numeric type to 'max', got '%s'", type_str);
+			error(call, "Expected an ordered numeric or string type to 'max', got '%s'", type_str);
 			gb_string_free(type_str);
 			return false;
 		}
@@ -4918,7 +4922,7 @@ gb_internal bool check_builtin_procedure(CheckerContext *c, Operand *operand, As
 			if (!is_type_ordered(b.type) || !(is_type_numeric(b.type) || is_type_string(b.type))) {
 				gbString type_str = type_to_string(b.type);
 				error(arg,
-				      "Expected an ordered numeric type to 'max', got '%s'",
+				      "Expected an ordered numeric or string type to 'max', got '%s'",
 				      type_str);
 				gb_string_free(type_str);
 				return false;
@@ -4978,6 +4982,7 @@ gb_internal bool check_builtin_procedure(CheckerContext *c, Operand *operand, As
 			operand->value = value;
 		} else {
 			operand->mode = Addressing_Value;
+			add_comparison_procedure_dependency(c, Token_Gt, operands[0].type, operands[0].type);
 		}
 		operand->type = operands[0].type;
 		break;
@@ -5134,6 +5139,8 @@ gb_internal bool check_builtin_procedure(CheckerContext *c, Operand *operand, As
 			}
 		} else {
 			operand->mode = Addressing_Value;
+			add_comparison_procedure_dependency(c, Token_Gt, x.type, x.type);
+			add_comparison_procedure_dependency(c, Token_Lt, x.type, x.type);
 		}
 		operand->type = x.type;
 

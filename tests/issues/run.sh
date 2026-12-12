@@ -35,6 +35,8 @@ set -x
 # "odin test" - All simple tests that can be tested without special arguments or error handling:
 #
 $ODIN test ../test_simple.odin -file -all-packages $COMMON
+$ODIN test ../test_speed.odin -file -all-packages $COMMON -o:speed
+$ODIN test ../test_speed_lifetime_markers.odin -file -all-packages $COMMON -o:speed -lifetime-markers
 
 #########################################################################################################
 
@@ -43,6 +45,20 @@ $ODIN test ../test_simple.odin -file -all-packages $COMMON
 #
 
 if [[ $($ODIN check ../test_issue_1909 $COMMON_CHECK 2>&1 >/dev/null | grep -c "of a built-in procedure cannot be determined") -eq 3 ]]; then
+	echo "SUCCESSFUL 1/1"
+else
+	echo "SUCCESSFUL 0/1"
+	exit 1
+fi
+
+if [[ $($ODIN check ../test_issue_2602 $COMMON_CHECK 2>&1 >/dev/null | grep -c "Error:") -eq 2 ]]; then
+	echo "SUCCESSFUL 1/1"
+else
+	echo "SUCCESSFUL 0/1"
+	exit 1
+fi
+
+if [[ $($ODIN check ../test_issue_3443 $COMMON_CHECK 2>&1 >/dev/null | grep -c "Error:") -eq 6 ]]; then
 	echo "SUCCESSFUL 1/1"
 else
 	echo "SUCCESSFUL 0/1"
@@ -78,10 +94,67 @@ else
 fi
 
 $ODIN check ../test_issue_7429 $COMMON_CHECK
+$ODIN check ../test_issue_7662 $COMMON_CHECK
 $ODIN check ../test_issue_7260 -no-entry-point $COMMON_CHECK
 $ODIN check ../test_issue_soa_no_rtti -target:freestanding_amd64_sysv -no-rtti -no-entry-point $COMMON_CHECK
 
 if [[ $($ODIN check ../test_issue_soa_field_unroll $COMMON_CHECK 2>&1 >/dev/null | grep -c "Error:") -eq 1 ]]; then
+	echo "SUCCESSFUL 1/1"
+else
+	echo "SUCCESSFUL 0/1"
+	exit 1
+fi
+
+if [[ $($ODIN check ../test_unroll_by_ref_errors $COMMON_CHECK 2>&1 >/dev/null | grep -c "cannot be made addressable") -eq 7 ]]; then
+	echo "SUCCESSFUL 1/1"
+else
+	echo "SUCCESSFUL 0/1"
+	exit 1
+fi
+
+if [[ $($ODIN check ../test_unroll_missing_return $COMMON_CHECK 2>&1 >/dev/null | grep -c "Missing return statement") -eq 3 ]]; then
+	echo "SUCCESSFUL 1/1"
+else
+	echo "SUCCESSFUL 0/1"
+	exit 1
+fi
+
+if [[ $($ODIN check ../test_unroll_tail_errors $COMMON_CHECK 2>&1 >/dev/null | grep -c "Error:") -eq 12 ]]; then
+	echo "SUCCESSFUL 1/1"
+else
+	echo "SUCCESSFUL 0/1"
+	exit 1
+fi
+
+if [[ $($ODIN check ../test_unroll_for_stmt_errors $COMMON_CHECK 2>&1 >/dev/null | grep -c "Error:") -eq 4 ]]; then
+	echo "SUCCESSFUL 1/1"
+else
+	echo "SUCCESSFUL 0/1"
+	exit 1
+fi
+
+if [[ $($ODIN check ../test_unroll_lane_errors $COMMON_CHECK 2>&1 >/dev/null | grep -c "Error:") -eq 5 ]]; then
+	echo "SUCCESSFUL 1/1"
+else
+	echo "SUCCESSFUL 0/1"
+	exit 1
+fi
+
+if [[ $($ODIN check ../test_unroll_soa_errors $COMMON_CHECK 2>&1 >/dev/null | grep -c "Error:") -eq 5 ]]; then
+	echo "SUCCESSFUL 1/1"
+else
+	echo "SUCCESSFUL 0/1"
+	exit 1
+fi
+
+if [[ $($ODIN check ../test_unroll_string_errors $COMMON_CHECK 2>&1 >/dev/null | grep -c "Error:") -eq 4 ]]; then
+	echo "SUCCESSFUL 1/1"
+else
+	echo "SUCCESSFUL 0/1"
+	exit 1
+fi
+
+if [[ $($ODIN check ../test_unroll_enum_no_rtti -target:freestanding_amd64_sysv -no-rtti -no-entry-point $COMMON_CHECK 2>&1 >/dev/null | grep -c "Error:") -eq 1 ]]; then
 	echo "SUCCESSFUL 1/1"
 else
 	echo "SUCCESSFUL 0/1"
@@ -103,6 +176,13 @@ else
 fi
 
 if [[ $($ODIN check ../test_issue_soa_column_escape $COMMON_CHECK 2>&1 >/dev/null | grep -c "It is unsafe to return") -eq 1 ]]; then
+	echo "SUCCESSFUL 1/1"
+else
+	echo "SUCCESSFUL 0/1"
+	exit 1
+fi
+
+if [[ $($ODIN check ../test_signature_scope $COMMON_CHECK 2>&1 >/dev/null | grep -c "Error:") -eq 13 ]]; then
 	echo "SUCCESSFUL 1/1"
 else
 	echo "SUCCESSFUL 0/1"
@@ -134,7 +214,6 @@ else
 fi
 
 $ODIN test ../../core/runtime $COMMON -define:ODIN_TEST_NAMES=test_core_runtime.test_copy_soa_blocks
-$ODIN test ../test_range_snapshot $COMMON -o:speed
 
 if [[ $($ODIN check ../test_issue_soa_split_errors $COMMON_CHECK 2>&1 >/dev/null | grep -c "'#soa_split' cannot be applied") -eq 7 ]] &&
    [[ $($ODIN check ../test_issue_soa_split_errors $COMMON_CHECK 2>&1 >/dev/null | grep -c "Error:") -eq 8 ]] &&
@@ -148,6 +227,14 @@ fi
 
 if [[ $($ODIN check ../test_issue_array_conversion_parens $COMMON_CHECK 2>&1 >/dev/null | grep -c "needs parentheses") -eq 3 ]] &&
    [[ $($ODIN check ../test_issue_array_conversion_parens $COMMON_CHECK 2>&1 >/dev/null | grep -c "Error:") -eq 3 ]]; then
+	echo "SUCCESSFUL 1/1"
+else
+	echo "SUCCESSFUL 0/1"
+	exit 1
+fi
+
+if [[ $($ODIN check ../test_issue_8557 $COMMON_CHECK 2>&1 >/dev/null | grep -c "Cannot cast") -eq 3 ]] &&
+   [[ $($ODIN check ../test_issue_8557 $COMMON_CHECK 2>&1 >/dev/null | grep -c "Error:") -eq 3 ]]; then
 	echo "SUCCESSFUL 1/1"
 else
 	echo "SUCCESSFUL 0/1"
@@ -363,6 +450,15 @@ else
 	exit 1
 fi
 
+ESCAPE_OUT=$($ODIN check ../test_issue_escape_variadic -no-entry-point $COMMON_CHECK 2>&1 >/dev/null)
+if [[ $(grep -c "Warning:" <<< "$ESCAPE_OUT") -eq 10 &&
+      $(grep -c "slice, and the values it refers to, only live" <<< "$ESCAPE_OUT") -eq 5 ]]; then
+	echo "SUCCESSFUL 1/1"
+else
+	echo "SUCCESSFUL 0/1"
+	exit 1
+fi
+
 ESCAPE_OUT=$($ODIN check ../test_issue_escape_deferred_procs -no-entry-point $COMMON_CHECK 2>&1 >/dev/null)
 if [[ $(grep -c "Warning:" <<< "$ESCAPE_OUT") -eq 8 &&
       $(grep -c "deferred by" <<< "$ESCAPE_OUT") -eq 7 ]]; then
@@ -374,6 +470,16 @@ fi
 
 $ODIN test ../test_issue_type_info_variant_shim $COMMON -ignore-warnings
 if [[ $($ODIN check ../test_issue_type_info_variant_shim -no-entry-point $COMMON_CHECK 2>&1 >/dev/null | grep -c "Warning:") -eq 11 ]]; then
+	echo "SUCCESSFUL 1/1"
+else
+	echo "SUCCESSFUL 0/1"
+	exit 1
+fi
+
+mkdir -p dwarf_nocall_linux dwarf_nocall_windows
+$ODIN build ../test_issue_dwarf_nocall -debug -build-mode:llvm-ir -use-single-module -target:linux_amd64 -out:dwarf_nocall_linux $COMMON_CHECK
+$ODIN build ../test_issue_dwarf_nocall -debug -build-mode:llvm-ir -use-single-module -target:windows_amd64 -out:dwarf_nocall_windows $COMMON_CHECK
+if grep -q "cc: DW_CC_nocall" dwarf_nocall_linux/*.ll && ! grep -q "DW_CC_nocall" dwarf_nocall_windows/*.ll; then
 	echo "SUCCESSFUL 1/1"
 else
 	echo "SUCCESSFUL 0/1"
@@ -471,6 +577,27 @@ else
 	exit 1
 fi
 
+if [[ $($ODIN check ../test_issue_8719 $COMMON_CHECK 2>&1 >/dev/null | grep -c "Error:") -eq 20 ]]; then
+	echo "SUCCESSFUL 1/1"
+else
+	echo "SUCCESSFUL 0/1"
+	exit 1
+fi
+
+if [[ $($ODIN check ../test_issue_8719 $COMMON_CHECK 2>&1 >/dev/null | grep -c "Error: An @(export) procedure must not use a blank identifier") -eq 3 ]]; then
+	echo "SUCCESSFUL 1/1"
+else
+	echo "SUCCESSFUL 0/1"
+	exit 1
+fi
+
+if [[ $($ODIN check ../test_issue_8719 $COMMON_CHECK 2>&1 >/dev/null | grep -c "Suggestion: Use the foreign symbol's name") -eq 1 ]]; then
+	echo "SUCCESSFUL 1/1"
+else
+	echo "SUCCESSFUL 0/1"
+	exit 1
+fi
+
 # Objective-C tests target darwin, which can be checked and built for from any host
 if [[ $($ODIN check ../test_issue_objc_import_missing_selector -no-entry-point -target:darwin_arm64 $COMMON_CHECK 2>&1 >/dev/null | grep -c "is required for imported Objective-C methods") -eq 1 ]]; then
 	echo "SUCCESSFUL 1/1"
@@ -493,6 +620,13 @@ else
 	exit 1
 fi
 
+if [[ $($ODIN check ../test_issue_2135_errors -target:darwin_arm64 $COMMON_CHECK 2>&1 >/dev/null | grep -c "Error: 'objc_send' expected a") -eq 3 ]]; then
+	echo "SUCCESSFUL 1/1"
+else
+	echo "SUCCESSFUL 0/1"
+	exit 1
+fi
+
 #########################################################################################################
 
 #
@@ -503,6 +637,10 @@ $ODIN build ../test_issue_2113 $COMMON -debug
 
 # $COMMON_CHECK, as $COMMON's -microarch:native does not apply to a darwin_arm64 cross build
 $ODIN build ../test_issue_objc_class_method_calls -target:darwin_arm64 -build-mode:obj $COMMON_CHECK
+$ODIN build ../test_issue_2135 -target:darwin_arm64 -build-mode:obj $COMMON_CHECK
+if [[ $(uname) == Darwin ]]; then
+	$ODIN run ../test_issue_2135 $COMMON
+fi
 
 if [[ $($ODIN build ../test_issue_2395 $COMMON 2>&1 >/dev/null | grep -c "Error:") -eq 2 ]]; then
 	echo "SUCCESSFUL 1/1"
@@ -515,6 +653,118 @@ $ODIN build ../test_issue_5043 $COMMON
 $ODIN build ../test_issue_8554 -build-mode:obj $COMMON
 $ODIN build ../test_issue_8555 -build-mode:obj -target:linux_arm64 -target-features:contextidrel2,NeoverseV3ae,-CRC $COMMON_CHECK
 $ODIN build ../test_issue_8555 -build-mode:obj -target:linux_arm32 -target-features:+slow-load-d-subreg $COMMON_CHECK
+$ODIN run ../test_issue_8703 -no-entry-point $COMMON
+if [[ $($ODIN build ../test_issue_8703_missing -no-entry-point $COMMON 2>&1 >/dev/null | grep -c "needs a procedure exported as 'main'") -eq 1 ]]; then
+	echo "SUCCESSFUL 1/1"
+else
+	echo "SUCCESSFUL 0/1"
+	exit 1
+fi
+$ODIN run ../test_issue_8729 $COMMON
+$ODIN run ../test_issue_8729_in_only $COMMON
+$ODIN run ../test_issue_8729_in_only $COMMON -dynamic-map-calls
+$ODIN run ../test_issue_8741 $COMMON
+$ODIN run ../test_issue_1202 $COMMON
+if [[ $($ODIN check ../test_issue_1202_errors $COMMON_CHECK 2>&1 >/dev/null | grep -c "Error: The default value of a result cannot be the address of a compound literal") -eq 2 ]]; then
+	echo "SUCCESSFUL 1/1"
+else
+	echo "SUCCESSFUL 0/1"
+	exit 1
+fi
+$ODIN run ../test_issue_2527 $COMMON
+if [[ $($ODIN check ../test_issue_2527_errors $COMMON_CHECK 2>&1 >/dev/null | grep -c "Error:") -eq 1 ]]; then
+	echo "SUCCESSFUL 1/1"
+else
+	echo "SUCCESSFUL 0/1"
+	exit 1
+fi
+if [[ $($ODIN check ../test_issue_2595_errors $COMMON_CHECK 2>&1 >/dev/null | grep -c "Error:") -eq 2 ]]; then
+	echo "SUCCESSFUL 1/2"
+else
+	echo "SUCCESSFUL 0/2"
+	exit 1
+fi
+if [[ $($ODIN check ../test_issue_2595_errors $COMMON_CHECK 2>&1 >/dev/null | grep -c "Error: A type parameter may not have a default value") -eq 2 ]]; then
+	echo "SUCCESSFUL 2/2"
+else
+	echo "SUCCESSFUL 0/2"
+	exit 1
+fi
+$ODIN run ../test_issue_2678 $COMMON
+$ODIN run ../test_issue_2959 $COMMON
+$ODIN run ../test_issue_2975 $COMMON
+if [[ $($ODIN check ../test_issue_2959_errors $COMMON_CHECK 2>&1 >/dev/null | grep -c "Error:") -eq 1 ]]; then
+	echo "SUCCESSFUL 1/2"
+else
+	echo "SUCCESSFUL 0/2"
+	exit 1
+fi
+if [[ $($ODIN check ../test_issue_2959_errors $COMMON_CHECK 2>&1 >/dev/null | grep -c "Error: '..va' is in the position of parameter 'y', but '..' must expand into the variadic parameter 'items'") -eq 1 ]]; then
+	echo "SUCCESSFUL 2/2"
+else
+	echo "SUCCESSFUL 0/2"
+	exit 1
+fi
+if [[ $($ODIN check ../test_issue_2042_errors $COMMON_CHECK 2>&1 >/dev/null | grep -c "Error: Overloaded procedure 'dup_1' has the same type") -eq 1 ]]; then
+	echo "SUCCESSFUL 1/2"
+else
+	echo "SUCCESSFUL 0/2"
+	exit 1
+fi
+if [[ $($ODIN check ../test_issue_2042_errors $COMMON_CHECK 2>&1 >/dev/null | grep -c "Error: Ambiguous procedure group call 'two'") -eq 1 ]]; then
+	echo "SUCCESSFUL 2/2"
+else
+	echo "SUCCESSFUL 1/2"
+	exit 1
+fi
+if [[ $($ODIN check ../test_issue_2123_errors $COMMON_CHECK 2>&1 >/dev/null | grep -c "Error: Cannot cast") -eq 5 ]]; then
+	echo "SUCCESSFUL 1/2"
+else
+	echo "SUCCESSFUL 0/2"
+	exit 1
+fi
+if [[ $($ODIN check ../test_issue_2123_errors $COMMON_CHECK 2>&1 >/dev/null | grep -c "Suggestion: a bit_set and its backing integer type") -eq 4 ]]; then
+	echo "SUCCESSFUL 2/2"
+else
+	echo "SUCCESSFUL 1/2"
+	exit 1
+fi
+if [[ $($ODIN check ../test_issue_2221_errors $COMMON_CHECK 2>&1 >/dev/null | grep -c "cannot be applied to a '#load' without an explicit type") -eq 3 ]]; then
+	echo "SUCCESSFUL 1/2"
+else
+	echo "SUCCESSFUL 0/2"
+	exit 1
+fi
+if [[ $($ODIN check ../test_issue_2221_errors $COMMON_CHECK 2>&1 >/dev/null | grep -c "Suggestion: '#load(") -eq 3 ]]; then
+	echo "SUCCESSFUL 2/2"
+else
+	echo "SUCCESSFUL 1/2"
+	exit 1
+fi
+if [[ $($ODIN check ../test_issue_1942_errors $COMMON_CHECK 2>&1 >/dev/null | grep -c "Error: Constant declarations are not allowed within a defer statement") -eq 5 ]]; then
+	echo "SUCCESSFUL 1/2"
+else
+	echo "SUCCESSFUL 0/2"
+	exit 1
+fi
+if [[ $($ODIN check ../test_issue_1942_errors $COMMON_CHECK 2>&1 >/dev/null | grep -c "Error: Constant declarations are not allowed in the initializer of the") -eq 3 ]]; then
+	echo "SUCCESSFUL 2/2"
+else
+	echo "SUCCESSFUL 1/2"
+	exit 1
+fi
+if [[ $(PATH=/nonexistent $ODIN build ../test_issue_8156 -target:js_wasm32 $COMMON_CHECK 2>&1 >/dev/null | grep -c "\`wasm-ld\` is needed to link") -eq 1 ]]; then
+	echo "SUCCESSFUL 1/2"
+else
+	echo "SUCCESSFUL 0/2"
+	exit 1
+fi
+if [[ $(ODIN_CLANG_PATH=/nonexistent/clang $ODIN build ../test_issue_8156 $COMMON 2>&1 >/dev/null | grep -c "ODIN_CLANG_PATH is set to /nonexistent/clang") -eq 1 ]]; then
+	echo "SUCCESSFUL 2/2"
+else
+	echo "SUCCESSFUL 1/2"
+	exit 1
+fi
 $ODIN build ../test_issue_5097 $COMMON
 $ODIN build ../test_issue_5097-2 $COMMON
 $ODIN build ../test_issue_5265 $COMMON
@@ -641,12 +891,9 @@ if [[ -z ${ODIN_TESTS_NO_CLANG+x} ]]; then
 	$ODIN test ../test_issue_6809_6816 -o:speed $COMMON
 fi
 
-$ODIN test ../test_issue_6344 $COMMON -o:speed
-
 if [[ "$(uname)" != "NetBSD" && "$(uname)" != "OpenBSD" ]]; then
 	$ODIN test ../test_issue_8072 -o:minimal --sanitize:address $COMMON
 fi
-$ODIN test ../test_issue_8072 -o:speed -lifetime-markers $COMMON
 
 if [[ $($ODIN test ../test_pr_6470 -define:TEST_EXPECT_FAILURE=true $COMMON 2>&1 >/dev/null | grep -c "Error:") -eq 1 ]]; then
 	echo "SUCCESSFUL 1/1"
@@ -671,11 +918,19 @@ $ODIN check ../test_pr_7848/pkg_b ../test_pr_7848/pkg_a -no-entry-point -workspa
 $ODIN check ../test_pr_7848/pkg_b ../test_pr_7848/pkg_a -no-entry-point -workspace -overlay:../test_pr_7848/overlay.json $COMMON_CHECK -export-semantics:cbor -export-semantics-file:pr_7848_again.cbor
 cmp pr_7848.cbor pr_7848_again.cbor
 $ODIN test ../test_pr_7848 $COMMON
+if [[ $($ODIN test ../test_issue_7774 $COMMON 2>&1 | grep -c "atexit handler ran") -eq 1 ]]; then
+	echo "SUCCESSFUL 1/1"
+else
+	echo "SUCCESSFUL 0/1"
+	exit 1
+fi
 
 if [[ -z ${ODIN_TESTS_NO_CLANG+x} ]]; then
 	clang -c ../test_issue_7010/test_issue_7010.c -o test_issue_7010_c.o
 	$ODIN test ../test_issue_7010 $COMMON
 fi
+$ODIN test ../test_issue_8152 $COMMON
+$ODIN test ../test_issue_8152 -o:speed $COMMON
 
 $ODIN test ../test_issue_split_globals -define:ODIN_TEST_FANCY=false -vet -strict-style -ignore-unused-defineables -microarch:native
 $ODIN test ../test_issue_split_globals -define:ODIN_TEST_FANCY=false -vet -strict-style -ignore-unused-defineables -debug -microarch:native
@@ -716,10 +971,6 @@ if [[ "$(uname -m)" == "x86_64" || "$(uname -m)" == "amd64" ]]; then
 		echo "SUCCESSFUL 0/1"
 		exit 1
 	fi
-	$ODIN test ../test_issue_asm_pinned_clobbers $COMMON -o:speed
-	$ODIN test ../test_issue_asm_named_register_clobbers $COMMON -o:speed
-	$ODIN test ../test_issue_asm_call_clobbers $COMMON -o:speed
-	$ODIN test ../test_issue_asm_written_inputs $COMMON -o:speed
 	if [[ $($ODIN check ../test_issue_asm_clobber_pinned_output $COMMON_CHECK 2>&1 >/dev/null | grep -c "which '#clobber' also names") -eq 3 ]]; then
 		echo "SUCCESSFUL 1/1"
 	else
@@ -799,7 +1050,6 @@ if command -v wasmtime > /dev/null; then
 fi
 
 $ODIN test ../test_lifetime_markers $COMMON -o:size -lifetime-markers
-$ODIN test ../test_lifetime_markers $COMMON -o:speed -lifetime-markers
 
 $ODIN test ../test_issue_udivmod128_zero_divisor $COMMON -integer-division-by-zero:zero
 $ODIN test ../test_issue_udivmod128_zero_divisor $COMMON -integer-division-by-zero:self
@@ -808,6 +1058,12 @@ $ODIN test ../test_issue_udivmod128_zero_divisor $COMMON -integer-division-by-ze
 if [[ -z ${ODIN_TESTS_NO_CLANG+x} ]]; then
 	clang -c ../test_issue_sysv_abi/test_issue_sysv_abi.c -o test_issue_sysv_abi_c.o
 	$ODIN test ../test_issue_sysv_abi $COMMON
+fi
+
+# A C body replaces a `weak` Odin procedure at link time
+if [[ -z ${ODIN_TESTS_NO_CLANG+x} ]]; then
+	clang -c ../test_issue_weak_read_only/test_issue_weak_read_only.c -o test_issue_weak_read_only_c.o
+	$ODIN test ../test_issue_weak_read_only $COMMON
 fi
 
 # AVX-512 asked for through -target-features on the default microarch; needs a CPU that has it
@@ -827,8 +1083,6 @@ if [[ -z ${ODIN_TESTS_NO_CLANG+x} ]]; then
 fi
 
 $ODIN test ../test_issue_disabled_proc_value $COMMON -disable-assert
-$ODIN test ../test_issue_loaded_pointer_alignment $COMMON -o:speed
-$ODIN test ../test_issue_max_simd_align $COMMON -o:speed
 
 $ODIN build ../test_issue_wasi_wasm64p32_target -target:wasi_wasm32 -build-mode:obj $COMMON_CHECK
 $ODIN build ../test_issue_wasi_wasm64p32_target -target:wasi_wasm64p32 -build-mode:obj $COMMON_CHECK

@@ -80,7 +80,7 @@ _handle :: proc "contextless" (f: ^File) -> win32.HANDLE {
 
 _open_internal :: proc(name: string, wide: []u16, flags: File_Flags, perm: Permissions) -> (handle: uintptr, err: Error) {
 	if len(name) == 0 {
-		err = .Not_Exist
+		err = .Invalid_Path
 		return
 	}
 	temp_allocator := TEMP_ALLOCATOR_GUARD({})
@@ -100,7 +100,8 @@ _open_internal :: proc(name: string, wide: []u16, flags: File_Flags, perm: Permi
 		access &~= win32.FILE_GENERIC_WRITE
 		access |= win32.FILE_APPEND_DATA
 	}
-	share_mode := u32(win32.FILE_SHARE_READ | win32.FILE_SHARE_WRITE)
+	// Sharing delete access lets the file be renamed or removed while it is open, as it can be on POSIX.
+	share_mode := u32(win32.FILE_SHARE_READ | win32.FILE_SHARE_WRITE | win32.FILE_SHARE_DELETE)
 	sa := win32.SECURITY_ATTRIBUTES {
 		nLength = size_of(win32.SECURITY_ATTRIBUTES),
 		bInheritHandle = .Inheritable in flags,
@@ -116,6 +117,10 @@ _open_internal :: proc(name: string, wide: []u16, flags: File_Flags, perm: Permi
 		create_mode = win32.OPEN_ALWAYS
 	case flags & {.Trunc} == {.Trunc}:
 		create_mode = win32.TRUNCATE_EXISTING
+		if .Write in flags && .Append not_in flags {
+			// TRUNCATE_EXISTING requires the GENERIC_WRITE bit.
+			access |= win32.GENERIC_WRITE
+		}
 	}
 
 	attrs: u32 = win32.FILE_ATTRIBUTE_NORMAL|win32.FILE_FLAG_BACKUP_SEMANTICS
@@ -150,7 +155,12 @@ _open_internal :: proc(name: string, wide: []u16, flags: File_Flags, perm: Permi
 
 	h := win32.CreateFileW(path, access, share_mode, &sa, create_mode, attrs, nil)
 	if h == win32.INVALID_HANDLE {
-		return 0, _get_platform_error()
+		err = _get_platform_error()
+		// NOTE(zen3ger): if existing path is directory behave like POSIX & WASI
+		if err == .Exist && is_dir(name) {
+			return 0, .Is_Dir
+		}
+		return 0, err
 	}
 	return uintptr(h), nil
 }

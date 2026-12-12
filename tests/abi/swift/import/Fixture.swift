@@ -1462,6 +1462,11 @@ public func checkedUnnamed(_ value_0: UInt8) throws -> (UInt8, value_2: Bool, UI
 	if value_0 == 0 { throw PlainFailure.denied }
 	return (value_0, true, 0x1234)
 }
+@inline(never) public func checkedFields(_ values: UnsafeBufferPointer<Double>, _ words: UnsafeBufferPointer<UInt64>, _ index: Int) throws -> (UInt64, Double, Int64, UInt64, Bool) {
+	guard words.indices.contains(index), let first = values.first else { throw PlainFailure.denied }
+	return (words[index], first, Int64(index), UInt64(words.count), values.count == 1)
+}
+
 public func checkedWide(_ words: UnsafeMutableBufferPointer<UInt64>, _ fail: Bool) throws -> (err: UInt64, Double, Int64, UInt64, Bool) {
 	if !words.isEmpty { words[0] &+= 1 }
 	if fail { throw InspectionFailure.message("wide result", 37) }

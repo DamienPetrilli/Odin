@@ -15,9 +15,9 @@ Presently, the `vendor:` collection comprises the following packages. Each name 
 | [cgltf](https://pkg.odin-lang.org/vendor/cgltf/) | glTF 2.0 loader and writer | 1.15 | MIT | https://github.com/jkuhlmann/cgltf |
 | [commonmark](https://pkg.odin-lang.org/vendor/commonmark/) | CommonMark (Markdown) parser and renderer | 0.31.2 | BSD-2-Clause | https://github.com/commonmark/cmark |
 | [compress/lz4](https://pkg.odin-lang.org/vendor/compress/lz4/) | Fast lossless compression | 1.10.0 | BSD-2-Clause | https://github.com/lz4/lz4 |
-| [curl](https://pkg.odin-lang.org/vendor/curl/) | URL transfers over HTTP(S) and more, with libcurl | 8.23.0 | curl[^curl] | https://curl.se |
+| [curl](https://pkg.odin-lang.org/vendor/curl/) | URL transfers over HTTP(S) and more, with libcurl | 8.24.0 | curl[^curl] | https://curl.se |
 | [darwin](https://pkg.odin-lang.org/vendor/darwin/) | macOS and iOS frameworks, such as AppKit and Metal | macOS 26.2 and iOS 26.2 SDKs | [Odin's](../LICENSE), platform bindings only | https://developer.apple.com/documentation/ |
-| [directx/dxc](https://pkg.odin-lang.org/vendor/directx/dxc/) | DirectX shader compiler | 1.9.2609 | LLVM Release License (UIUC/NCSA)[^dxc] | https://github.com/microsoft/DirectXShaderCompiler |
+| [directx/dxc](https://pkg.odin-lang.org/vendor/directx/dxc/) | DirectX shader compiler | 1.10.2611 | LLVM Release License (UIUC/NCSA)[^dxc] | https://github.com/microsoft/DirectXShaderCompiler |
 | directx: [d3d11](https://pkg.odin-lang.org/vendor/directx/d3d11/), [d3d12](https://pkg.odin-lang.org/vendor/directx/d3d12/), [dxgi](https://pkg.odin-lang.org/vendor/directx/dxgi/), [d3d_compiler](https://pkg.odin-lang.org/vendor/directx/d3d_compiler/) | Direct3D 11 and 12, DXGI and the D3D shader compiler | Windows API | [Odin's](../LICENSE), platform bindings only | https://learn.microsoft.com/en-us/windows/win32/direct3d12/direct3d-12-graphics |
 | [egl](https://pkg.odin-lang.org/vendor/egl/) | EGL, the Khronos platform graphics interface | EGL 1.5 | [Odin's](../LICENSE), platform bindings only | https://registry.khronos.org/EGL/ |
 | [ENet](https://pkg.odin-lang.org/vendor/ENet/) | Reliable UDP networking | 1.3.18 | MIT | https://github.com/lsalzman/enet |
@@ -44,7 +44,7 @@ Presently, the `vendor:` collection comprises the following packages. Each name 
 | [sdl2/mixer](https://pkg.odin-lang.org/vendor/sdl2/mixer/) | SDL2 audio mixing and music | 2.8.2 | zlib[^sdl2-mixer] | https://github.com/libsdl-org/SDL_mixer |
 | [sdl2/net](https://pkg.odin-lang.org/vendor/sdl2/net/) | SDL2 networking | 2.4.0 | zlib | https://github.com/libsdl-org/SDL_net |
 | [sdl2/ttf](https://pkg.odin-lang.org/vendor/sdl2/ttf/) | SDL2 TrueType font rendering | 2.24.0 | zlib[^sdl2-ttf] | https://github.com/libsdl-org/SDL_ttf |
-| [sdl3](https://pkg.odin-lang.org/vendor/sdl3/) | Windows, input, audio and graphics | 3.4.18 | zlib | https://github.com/libsdl-org/SDL |
+| [sdl3](https://pkg.odin-lang.org/vendor/sdl3/) | Windows, input, audio and graphics | 3.4.22 | zlib | https://github.com/libsdl-org/SDL |
 | [sdl3/image](https://pkg.odin-lang.org/vendor/sdl3/image/) | SDL3 image loading | 3.4.10 | zlib[^sdl3-image] | https://github.com/libsdl-org/SDL_image |
 | [sdl3/mixer](https://pkg.odin-lang.org/vendor/sdl3/mixer/) | SDL3 audio mixing and music | 3.2.6 | zlib[^sdl3-mixer] | https://github.com/libsdl-org/SDL_mixer |
 | [sdl3/net](https://pkg.odin-lang.org/vendor/sdl3/net/) | SDL3 networking | 3.2.0 | zlib | https://github.com/libsdl-org/SDL_net |

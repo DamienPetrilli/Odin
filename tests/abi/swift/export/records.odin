@@ -71,6 +71,11 @@ BoolWide :: struct {
 echo_bool_wide :: proc "swift" (value: BoolWide) -> BoolWide { return value }
 
 @(export)
+combine_fields :: proc "swift" (value: BoolMixed, tail: BoolTail, marker: uint) -> BoolWide {
+	return {value.a && !value.b, value.count, marker, value.fraction, tail.count, value.c == tail.flag}
+}
+
+@(export)
 flip_bool_mixed :: proc "swift" (value: BoolMixed) -> BoolMixed {
 	return {!value.a, !value.b, value.count + 1, value.fraction + 0.25, !value.c}
 }

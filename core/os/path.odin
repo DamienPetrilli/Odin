@@ -73,6 +73,7 @@ mkdir :: make_directory
 Make a new directory.
 
 If `path` is relative, it will be relative to the process's current working directory.
+An error of `General_Error.Exist` means that `path` is not a directory, therefore should not be ignored.
 */
 make_directory :: proc(name: string, perm := Permissions_Default_Directory) -> Error {
 	return _mkdir(name, perm)
@@ -84,6 +85,7 @@ mkdir_all :: make_directory_all
 Make a new directory, creating new intervening directories when needed.
 
 If `path` is relative, it will be relative to the process's current working directory.
+An error of `General_Error.Exist` means that `path` is not a directory, therefore should not be ignored.
 */
 make_directory_all :: proc(path: string, perm := Permissions_Default_Directory) -> Error {
 	return _mkdir_all(path, perm)
@@ -824,11 +826,11 @@ glob :: proc(pattern: string, allocator := context.allocator) -> (matches: []str
 	Returns leading volume name.
 
 	e.g.
-		"C:\foo\bar\baz" will return "C:" on Windows.
+		"C:\foo\bar\baz" will return "C:" on Windows, and "fs0:\foo" will return "fs0:" on UEFI.
 		Everything else will be "".
 */
 volume_name :: proc(path: string) -> string {
-	when ODIN_OS == .Windows {
+	when _Path_Separator == '\\' {
 		return path[:_volume_name_len(path)]
 	} else {
 		return ""
@@ -848,7 +850,7 @@ scan_chunk :: proc(pattern: string) -> (star: bool, chunk, rest: string) {
 	scan_loop: for i = 0; i < len(pattern); i += 1 {
 		switch pattern[i] {
 		case '\\':
-			when ODIN_OS != .Windows {
+			when _Path_Separator != '\\' {
 				if i+1 < len(pattern) {
 					i += 1
 				}
@@ -926,7 +928,7 @@ match_chunk :: proc(chunk, s: string) -> (rest: string, ok: bool, err: Error) {
 			chunk = chunk[1:]
 
 		case '\\':
-			when ODIN_OS != .Windows {
+			when _Path_Separator != '\\' {
 				chunk = chunk[1:]
 				if len(chunk) == 0 {
 					err = .Pattern_Syntax_Error
@@ -953,7 +955,7 @@ get_escape :: proc(chunk: string) -> (r: rune, next_chunk: string, err: Error) {
 		return
 	}
 	chunk := chunk
-	if chunk[0] == '\\' && ODIN_OS != .Windows {
+	if chunk[0] == '\\' && _Path_Separator != '\\' {
 		chunk = chunk[1:]
 		if len(chunk) == 0 {
 			err = .Pattern_Syntax_Error
@@ -1033,7 +1035,7 @@ _glob :: proc(dir, pattern: string, matches: ^[dynamic]string, allocator := cont
 
 @(private)
 has_meta :: proc(path: string) -> bool {
-	when ODIN_OS == .Windows {
+	when _Path_Separator == '\\' {
 		CHARS :: `*?[`
 	} else {
 		CHARS :: `*?[\`
@@ -1043,7 +1045,7 @@ has_meta :: proc(path: string) -> bool {
 
 @(private)
 clean_glob_path :: proc(path: string, temp_buf: []byte) -> (int, string) {
-	when ODIN_OS == .Windows {
+	when _Path_Separator == '\\' {
 		vol_len := _volume_name_len(path)
 		switch {
 		case path == "":
@@ -1069,4 +1071,17 @@ clean_glob_path :: proc(path: string, temp_buf: []byte) -> (int, string) {
 		}
 		return 0, path[:len(path)-1]
 	}
+}
+
+@(private)
+mkdir_check_directory :: proc(path: string) -> Error {
+	temp_allocator := TEMP_ALLOCATOR_GUARD({})
+	dir_stat, err := stat(path, temp_allocator)
+	if err == nil {
+		if dir_stat.type == .Directory {
+			return nil
+		}
+		return .Exist
+	}
+	return err
 }
