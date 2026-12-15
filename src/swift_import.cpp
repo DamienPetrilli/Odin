@@ -45,7 +45,7 @@ struct SwiftImportType {
 	char const *odin;
 	char const *llvm;
 	SwiftImportNominal *nominal;
-	bool scalar_only; // Narrow scalars need per-aggregate layout checks.
+	bool narrow_numeric; // Numeric scalars smaller than one machine word.
 };
 
 // Keep source identity, Odin spelling and ABI spelling together. Swift.Int
@@ -398,9 +398,8 @@ gb_internal bool swift_import_container_type(String usr, SwiftImportType paramet
 	if (parameter.nominal->kind == SwiftImportValue_Set || (swift_import_slice(parameter.nominal) && usr != "s:Sq")) return false;
 	bool optional = usr == "s:Sq";
 	bool array = usr == "s:Sa";
-	// Bool buffer storage requires a separate conversion contract.
-	if ((array || usr == "s:Sh") && make_string_c(parameter.swift) == "Swift.Bool") return false;
 	bool set = usr == "s:Sh";
+	if (set && make_string_c(parameter.swift) == "Swift.Bool") return false;
 
 	SwiftImportNominal *base = nullptr;
 	for (auto candidate : *types) {
@@ -530,7 +529,8 @@ gb_internal bool swift_import_api_type(JsonValue *api, SwiftImportType *type, Ar
 	}
 	if (children.count != 1) return false;
 	SwiftImportType parameter = {};
-	if (!swift_import_api_type(children[0], &parameter, types, argument) || (parameter.scalar_only && usr != "s:Sq")) return false;
+	if (!swift_import_api_type(children[0], &parameter, types, argument)) return false;
+	if (parameter.narrow_numeric && usr != "s:Sa" && usr != "s:Sq") return false;
 	if (!parameter.nominal) {
 		if ((usr != "s:Sa" && usr != "s:Sq" && usr != "s:Sh") || !parameter.swift) return false;
 		String swift_name = make_string_c(parameter.swift);
@@ -688,7 +688,7 @@ gb_internal bool swift_import_tuple_result(JsonValue *api, SwiftImportFunction *
 		if (swift_import_string(elements[i], "usr") == "s:SS") {
 			if (!swift_import_api_type(elements[i], &type, nominals)) return false;
 		} else if (!swift_import_scalar(swift_import_string(elements[i], "usr"), &type)) return false;
-		if (managed && type.scalar_only) {
+		if (managed && type.narrow_numeric) {
 			fn->rejection = str_lit("narrow scalar fields in a Swift String tuple require verified aggregate layout");
 			return false;
 		}
@@ -1616,12 +1616,18 @@ gb_internal gbString swift_import_emit_value_function(gbString source, SwiftImpo
 				source = gb_string_append_fmt(source, "\tdefer %sswift.set_destroy(_swift_arg%td)%s\n", param.consumed ? "if !_swift_called { " : "", i, param.consumed ? " }" : "");
 			} else if (swift_import_slice(param.type.nominal)) {
 				source = gb_string_append_fmt(source, "\t_swift_arg%td := %.*s or_return\n", i, LIT(swift_import_array_from(param.type.nominal, param.name)));
-				// An owned result may share the input array. Drop the temporary
-				// reference before checking whether its elements can be taken.
-				if (param.type.nominal == fn.result.nominal && !param.consumed && swift_import_native_owns(swift_import_nominal_type(param.type.nominal->argument))) {
+				auto element = param.type.nominal->argument;
+				bool can_take_elements = param.type.nominal == fn.result.nominal && swift_import_native_owns(swift_import_nominal_type(element));
+				if (!param.consumed && (element->is_scalar || can_take_elements)) {
+					// Roll back failed argument conversion. After a successful call
+					// finish the borrow before materializing an independent result.
 					source = gb_string_append_fmt(source, "\tdefer if _swift_arg%td.storage != nil { swift.array_destroy(_swift_arg%td) }\n", i, i);
 					if (!release_inputs) release_inputs = gb_string_make(temporary_allocator(), "");
-					release_inputs = gb_string_append_fmt(release_inputs, "\tswift.array_destroy(_swift_arg%td)\n\t_swift_arg%td = {}\n", i, i);
+					if (element->is_scalar) {
+						release_inputs = gb_string_append_fmt(release_inputs, "\tswift.array_finish_input(&_swift_arg%td, %s)\n", i, swift_import_nominal_type(element).odin);
+					} else {
+						release_inputs = gb_string_append_fmt(release_inputs, "\tswift.array_destroy(_swift_arg%td)\n\t_swift_arg%td = {}\n", i, i);
+					}
 				} else {
 					source = gb_string_append_fmt(source, "\tdefer %sswift.array_destroy(_swift_arg%td)%s\n", param.consumed ? "if !_swift_called { " : "", i, param.consumed ? " }" : "");
 				}
@@ -2418,7 +2424,7 @@ gb_internal bool swift_import_generate(Ast *node, SwiftImportPackage *pkg) {
 							else field.name = fields.count == 1 ? str_lit("value") : make_string_c(gb_string_append_fmt(gb_string_make(permanent_allocator(), ""), "value_%td", j));
 							for (auto const &previous : c.fields) if (previous.name == field.name) c.available = false;
 							swift_import_api_type(fields[j], &field.type, &types, type->argument);
-							if (field.type.scalar_only) field.type = {};
+							if (field.type.narrow_numeric) field.type = {};
 							array_add(&c.fields, field);
 						}
 					}

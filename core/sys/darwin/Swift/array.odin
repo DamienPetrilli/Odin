@@ -3,7 +3,11 @@ package darwin_Swift
 
 import "base:intrinsics"
 @(require)
+import "base:runtime"
+import "core:c/libc"
+@(require)
 import "core:mem"
+import "core:sync"
 
 @(private)
 Array_Allocation :: struct {
@@ -61,6 +65,20 @@ foreign {
 	array_base_address :: proc "swift" (array, element: rawptr) -> u64 ---
 	@(link_name="swift_bridgeObjectRelease")
 	array_release :: proc "c" (storage: rawptr) ---
+	@(link_name="$ss4Int8VN")
+	array_i8_metadata: u8
+	@(link_name="$ss5UInt8VN")
+	array_u8_metadata: u8
+	@(link_name="$ss5Int16VN")
+	array_i16_metadata: u8
+	@(link_name="$ss6UInt16VN")
+	array_u16_metadata: u8
+	@(link_name="$ss5Int32VN")
+	array_i32_metadata: u8
+	@(link_name="$ss6UInt32VN")
+	array_u32_metadata: u8
+	@(link_name="$sSfN")
+	array_f32_metadata: u8
 	@(link_name="$ss6UInt64VN")
 	array_u64_metadata: u8
 	@(link_name="$ss5Int64VN")
@@ -77,19 +95,30 @@ foreign {
 	array_bool_metadata: u8
 }
 
+// The variants select a metadata cache at compile time. No union is stored.
 @(private)
-array_element_metadata :: proc($T: typeid) -> rawptr where T == bool || T == u64 || T == i64 || T == int || T == uint || T == f64 || T == string {
+Array_Element :: union #no_nil {bool, i8, u8, i16, u16, i32, u32, i64, u64, int, uint, f32, f64, string}
+
+@(private)
+array_element_metadata :: proc($T: typeid) -> rawptr where intrinsics.type_is_variant_of(Array_Element, T) {
 	when T == u64 { return &array_u64_metadata }
 	else when T == i64 { return &array_i64_metadata }
 	else when T == f64 { return &array_f64_metadata }
 	else when T == string { return &array_string_metadata }
 	else when T == int { return &array_int_metadata }
 	else when T == uint { return &array_uint_metadata }
+	else when T == i8 { return &array_i8_metadata }
+	else when T == u8 { return &array_u8_metadata }
+	else when T == i16 { return &array_i16_metadata }
+	else when T == u16 { return &array_u16_metadata }
+	else when T == i32 { return &array_i32_metadata }
+	else when T == u32 { return &array_u32_metadata }
+	else when T == f32 { return &array_f32_metadata }
 	else { return &array_bool_metadata }
 }
 
 // _ContiguousArrayStorage and its _ArrayBody are fixed-layout ABI types. The
-// supported value elements are all 8-byte aligned. Cache the metadata supplied
+// supported elements require at most 8-byte alignment. Cache the metadata supplied
 // by Swift's allocator only after checking its actual header and tail offset.
 // The first allocation (and an unrecognized layout) uses the runtime helper.
 @(private)
@@ -104,20 +133,57 @@ Array_Storage :: struct {
 #assert(offset_of(Array_Storage, capacity_and_flags) == 24)
 
 @(private)
-array_storage_types: [6]rawptr
+array_storage_types: [intrinsics.type_union_variant_count(Array_Element)]rawptr
 @(private)
-array_buffer_types: [6]rawptr
+array_buffer_types: [intrinsics.type_union_variant_count(Array_Element)]rawptr
 @(private)
 array_body_metadata: rawptr
 
+// One empty work buffer per scalar type. Take exclusive ownership before
+// looking at it, and overwrite every element before Swift sees it again.
 @(private)
-array_element_index :: proc($T: typeid) -> int {
-	when T == u64 { return 0 }
-	else when T == i64 { return 1 }
-	else when T == f64 { return 2 }
-	else when T == string { return 3 }
-	else when T == int { return 4 }
-	else { return 5 }
+array_spare: [intrinsics.type_union_variant_count(Array_Element)]rawptr
+@(private)
+array_spare_limit :: 2*1024
+@(private)
+array_spare_once: sync.Once
+@(private)
+array_spare_enabled: bool
+
+// Register only if the program actually uses scalar arrays. A package that
+// just names a Swift type must still link without the Swift runtime.
+@(private)
+array_register_cleanup :: proc() {
+	array_spare_enabled = libc.atexit(array_clear_spares) == 0
+}
+
+@(private)
+array_clear_spares :: proc "c" () {
+	for &slot in array_spare {
+		if p := intrinsics.atomic_exchange(&slot, nil); p != nil { array_release(p) }
+	}
+}
+
+// Called only after a synchronous borrow. An echoed or retained argument
+// still has a Swift owner and must follow normal reference counting.
+array_finish_input :: proc(value: ^Native_Array, $T: typeid) where intrinsics.type_is_variant_of(Array_Element, T), T != string {
+	p := value.storage
+	if p == nil || p == &_swiftEmptyArrayStorage { return }
+	index :: intrinsics.type_variant_index_of(Array_Element, T)
+	header := cast(^Array_Storage)p
+	// Releasing medium inputs here lets the allocator reuse the block for
+	// the result. For larger allocations keep the normal deferred release.
+	if header.metadata != intrinsics.atomic_load(&array_storage_types[index]) { return }
+	if u64(header.count) > 32*1024/size_of(T) { return }
+	value^ = {}
+	if header.count <= array_spare_limit/size_of(T) && swift_isUniquelyReferenced_nonNull_native(p) {
+		sync.once_do(&array_spare_once, array_register_cleanup)
+		if array_spare_enabled {
+			mem.zero(rawptr(uintptr(p)+size_of(Array_Storage)), int(header.count)*size_of(T))
+			if _, saved := intrinsics.atomic_compare_exchange_strong(&array_spare[index], nil, p); saved { return }
+		}
+	}
+	array_release(p)
 }
 
 @(private)
@@ -132,9 +198,20 @@ foreign {
 
 @(private)
 array_allocate :: proc(count: int, $T: typeid) -> Array_Allocation {
-	index := array_element_index(T)
+	index :: intrinsics.type_variant_index_of(Array_Element, T)
 	stride := size_of(T)
 	when T == string { stride = size_of(Native_String) }
+	else {
+		if count <= array_spare_limit/stride {
+			if p := intrinsics.atomic_exchange(&array_spare[index], nil); p != nil {
+				header := cast(^Array_Storage)p
+				if header.count == i64(count) {
+					return {p, rawptr(uintptr(p)+size_of(Array_Storage))}
+				}
+				array_release(p)
+			}
+		}
+	}
 	metadata := intrinsics.atomic_load(&array_storage_types[index])
 	body_metadata := intrinsics.atomic_load(&array_body_metadata)
 	if metadata == nil || body_metadata == nil {
@@ -166,11 +243,27 @@ array_allocate :: proc(count: int, $T: typeid) -> Array_Allocation {
 	return {storage, rawptr(uintptr(storage)+size_of(Array_Storage))}
 }
 
+// Fixed-size copies let LLVM emit inline loads and stores for the middle
+// range. Use the system bulk copy for larger inputs and the final tail.
+@(private)
+array_copy_bytes :: #force_inline proc(dst, src: rawptr, n: int, $block, $limit: int) {
+	d := cast([^]byte)dst
+	s := cast([^]byte)src
+	i := 0
+	if n <= limit {
+		for n-i >= block {
+			mem.copy_non_overlapping(&d[i], &s[i], block)
+			i += block
+		}
+	}
+	if i < n { mem.copy_non_overlapping(&d[i], &s[i], n-i) }
+}
+
 // Initialize directly in Swift-owned storage. On failure, destroy exactly the
 // initialized prefix, then use Swift's uninitialized-array deallocation entry.
 // The borrowed Odin input can be changed or freed after this returns.
 @(require_results)
-array_from_odin :: proc(values: []$T) -> (result: Native_Array, ok: bool) where T == u64 || T == i64 || T == int || T == uint || T == f64 || T == string #optional_ok {
+array_from_odin :: proc(values: []$T) -> (result: Native_Array, ok: bool) where intrinsics.type_is_variant_of(Array_Element, T) #optional_ok {
 	if len(values) == 0 { return Native_Array{&_swiftEmptyArrayStorage}, true }
 	stride := size_of(T)
 	when T == string { stride = size_of(Native_String) }
@@ -191,8 +284,12 @@ array_from_odin :: proc(values: []$T) -> (result: Native_Array, ok: bool) where 
 			destination[i] = converted
 			initialized += 1
 		}
+	} else when T == bool {
+		// Swift Bool stores exactly 0 or 1. Normalize while copying into its storage.
+		destination := cast([^]u8)allocation.elements
+		for value, i in values { destination[i] = u8(value) }
 	} else {
-		mem.copy_non_overlapping(allocation.elements, raw_data(values), len(values)*size_of(T))
+		array_copy_bytes(allocation.elements, raw_data(values), len(values)*size_of(T), 256, 64*1024)
 	}
 	return Native_Array{allocation.storage}, true
 }
@@ -202,10 +299,10 @@ array_from_odin :: proc(values: []$T) -> (result: Native_Array, ok: bool) where 
 // Scalar/String arrays have native contiguous storage. Access remains borrowed
 // through this copy; no buffer pointer escapes and the Swift value stays owned.
 @(require_results)
-array_to_odin :: proc(value: Native_Array, $T: typeid) -> (result: []T, ok: bool) where T == u64 || T == i64 || T == int || T == uint || T == f64 || T == string #optional_ok {
+array_to_odin :: proc(value: Native_Array, $T: typeid) -> (result: []T, ok: bool) where intrinsics.type_is_variant_of(Array_Element, T) #optional_ok {
 	if value.storage == nil { return }
 	if value.storage == &_swiftEmptyArrayStorage { return nil, true }
-	index := array_element_index(T)
+	index :: intrinsics.type_variant_index_of(Array_Element, T)
 	header := cast(^Array_Storage)value.storage
 	metadata := intrinsics.atomic_load(&array_buffer_types[index])
 	count: i64
@@ -226,12 +323,12 @@ array_to_odin :: proc(value: Native_Array, $T: typeid) -> (result: []T, ok: bool
 	if count < 0 || count > i64(max(int)/size_of(T)) { return }
 	if count == 0 { return nil, true }
 	if elements == nil { return }
-	// Keep bulk copies naturally aligned on Darwin, including with Odin's
-	// allocation header. Every element is initialized below, so do not zero.
-	bytes, err := mem.alloc_bytes_non_zeroed(int(count)*size_of(T), max(16, align_of(T)))
-	if err != .None || raw_data(bytes) == nil { return }
-	storage := (cast([^]T)raw_data(bytes))[:int(count)]
 	when T == string {
+		// Keep bulk copies naturally aligned on Darwin, including with Odin's
+		// allocation header. Every element is initialized below, so do not zero.
+		bytes, err := mem.alloc_bytes_non_zeroed(int(count)*size_of(T), max(16, align_of(T)))
+		if err != .None || raw_data(bytes) == nil { return }
+		storage := (cast([^]T)raw_data(bytes))[:int(count)]
 		source := cast([^]Native_String)elements
 		initialized := 0
 		for &element, i in storage {
@@ -244,10 +341,10 @@ array_to_odin :: proc(value: Native_Array, $T: typeid) -> (result: []T, ok: bool
 			element = converted
 			initialized += 1
 		}
+		return storage, true
 	} else {
-		mem.copy_non_overlapping(raw_data(storage), elements, int(count)*size_of(T))
+		return array_copy_trivial_buffer(elements, int(count), T)
 	}
-	return storage, true
 }
 
 array_destroy :: proc(value: Native_Array) {
@@ -383,34 +480,39 @@ array_to_trivial :: proc(value: Native_Array, metadata: rawptr, cache: ^Array_Va
 		values, err := non_zero_make([]T, buffer.count)
 		return values, err == nil
 	} else {
-		// Keep small records inline, use bounded blocks for medium copies,
-		// and leave large transfers to the platform bulk-copy routine.
-		byte_count := buffer.count*size_of(T)
-		// Use stronger alignment for vector and large bulk copies, retaining
-		// the caller's allocator and ordinary slice deletion.
-		alignment := max(byte_count <= 32768 ? 16 : 64, align_of(T))
-		allocator := context.allocator
-		if allocator.procedure == nil { return }
-		bytes, err := allocator.procedure(allocator.data, .Alloc_Non_Zeroed, byte_count, alignment, nil, 0, #location())
-		if err != nil || raw_data(bytes) == nil { return }
-		values := (cast([^]T)raw_data(bytes))[:buffer.count]
-		if byte_count <= 512 {
-			source := cast([^]T)buffer.elements
-			for &value, index in values { value = source[index] }
-		} else if byte_count <= 32768 {
-			destination := raw_data(bytes)
-			source := cast([^]byte)buffer.elements
-			copied := 0
-			for byte_count-copied >= 64 {
-				mem.copy_non_overlapping(&destination[copied], &source[copied], 64)
-				copied += 64
-			}
-			mem.copy_non_overlapping(&destination[copied], &source[copied], byte_count-copied)
-		} else {
-			mem.copy_non_overlapping(raw_data(values), buffer.elements, byte_count)
-		}
-		return values, true
+		return array_copy_trivial_buffer(buffer.elements, buffer.count, T)
 	}
+}
+
+@(private)
+array_copy_trivial_buffer :: proc(elements: rawptr, count: int, $T: typeid) -> ([]T, bool) {
+	// Keep small copies inline, use bounded blocks for medium copies,
+	// and leave large transfers to the platform bulk-copy routine.
+	byte_count := count*size_of(T)
+	// Use stronger alignment for vector and large bulk copies, retaining
+	// the caller's allocator and ordinary slice deletion.
+	scalar :: intrinsics.type_is_variant_of(Array_Element, T)
+	limit :: 64*1024 when scalar else 32*1024
+	block :: 256 when scalar else 64
+	alignment := max(byte_count <= limit ? 16 : 64, align_of(T))
+	allocator := context.allocator
+	if allocator.procedure == nil { return nil, false }
+	bytes: []byte
+	err: runtime.Allocator_Error
+	if scalar && allocator.procedure == runtime.heap_allocator_proc {
+		bytes, err = #force_inline runtime.heap_allocator_proc(allocator.data, .Alloc_Non_Zeroed, byte_count, alignment, nil, 0, #location())
+	} else {
+		bytes, err = allocator.procedure(allocator.data, .Alloc_Non_Zeroed, byte_count, alignment, nil, 0, #location())
+	}
+	if err != nil || raw_data(bytes) == nil { return nil, false }
+	values := (cast([^]T)raw_data(bytes))[:count]
+	if byte_count <= 512 {
+		source := cast([^]T)elements
+		for &value, index in values { value = source[index] }
+	} else {
+		array_copy_bytes(raw_data(values), elements, byte_count, block, limit)
+	}
+	return values, true
 }
 
 // A resilient element remains a typed native value address, with independently

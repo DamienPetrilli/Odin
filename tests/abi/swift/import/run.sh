@@ -23,6 +23,18 @@ esac
 build=$(mktemp -d "${TMPDIR:-/tmp}/odin swift import.XXXXXXXX")
 trap 'rm -rf -- "$build"' EXIT
 mkdir "$build/fixture"
+
+# Naming a task alone must not pull array cleanup or Swift runtime symbols
+# into a client without a Swift import.
+cat > "$build/fixture/type-only.odin" <<'ODIN'
+package main
+import swift "core:sys/darwin/Swift"
+main :: proc() {
+	task: swift.Task
+	assert(task == nil)
+}
+ODIN
+"$ODIN" build "$build/fixture/type-only.odin" -file "${odin_target[@]}" "${odin_opt[@]}" -vet -warnings-as-errors -out:"$build/type-only"
 if [[ $sdk == macosx && $mode == release ]]; then
 	# Keep the fallback IR for verification. The producer and every importer
 	# must spell the Clang module cache path identically, even across symlinks.
@@ -59,6 +71,8 @@ cp "$here/scalars.odin" "$build/scalars.odin"
 	-vet -vet-tabs -strict-style -vet-style -warnings-as-errors -disallow-do \
 	"${odin_target[@]}" "${odin_opt[@]}" -out:"$build/import" -show-swift-imports > "$build/mappings.txt"
 grep -Fq 'call add_later :: proc(value: u64, delta: u64, completion: proc(swift.Task, u64))' "$build/mappings.txt"
+grep -Fq 'call append_int16 :: proc(values: []i16, value: i16) -> (_swift_result: []i16, ok: bool) #optional_ok' "$build/mappings.txt"
+grep -Fq 'call bools_later :: proc(values: []bool, completion: proc(swift.Task, []bool, bool))' "$build/mappings.txt"
 grep -Fq 'call async_tuple :: proc(count: u64, completion: proc(task: swift.Task, count: u64, ready: bool))' "$build/mappings.txt"
 grep -Fq 'call throwing_tuple :: proc(n: u64, completion: proc(task: swift.Task, count: u64, ready: bool, err: Call_Error))' "$build/mappings.txt"
 grep -Fq 'call throwing_packed_tuple :: proc(n: u8, completion: proc(task: swift.Task, err: u8, err_: bool, value_2: u8, value_3: u8, value_4: u8, _swift_error: Call_Error))' "$build/mappings.txt"
@@ -194,8 +208,8 @@ fi
 # Check rejections in one invocation on every target, including link-only iOS runs.
 rejected=(text_bounds owned_tuple unsupported_text_tuple tuple_case_collision ArrayRecord_recursive_result TextRecord_clear RawCollision_raw_value RawCode_replace async_buffer returned_buffer generic checked_input checked_output checked_typed Value_checked_method isolated_sync overloaded future inout_value typed_throwing
 	unsupported_nested_array indirect_payload recursive_payload existential_payload colliding_fields
-	unsupported_scalar_argument unsupported_scalar_result narrow_array unsupported_bool_array unsupported_set_result
-	unsupported_optional_set unsupported_bool_set client_only new_number new_number_for_ NewValue
+	unsupported_scalar_argument unsupported_scalar_result unsupported_set_result
+	unsupported_optional_set unsupported_bool_set unsupported_narrow_set client_only new_number new_number_for_ NewValue
 	NewValue_number EvolvingFailure_Deferred retired_value withdrawn_value)
 cat > "$build/rejected.odin" <<'ODIN'
 package rejected
@@ -247,8 +261,6 @@ expect_diagnostic "'client_only': unsupported Swift attribute '@_alwaysEmitIntoC
 expect_diagnostic "'isolated_sync': synchronous @MainActor calls require actor isolation"
 expect_diagnostic "'unsupported_scalar_argument': parameter 'value' has unsupported type or modifier 'Swift.Float16'"
 expect_diagnostic "'unsupported_scalar_result': unsupported result type 'Swift.Float16'"
-expect_diagnostic "'narrow_array': unsupported result type '[Swift.Int16]'"
-expect_diagnostic "'unsupported_bool_array': unsupported result type '[Swift.Bool]'"
 expect_diagnostic "'recursive_payload': unsupported result type 'SwiftImportFixture.RecursivePayload'"
 expect_diagnostic "func overloaded(_ value: UInt64) -> UInt64"
 expect_diagnostic "func overloaded(_ value: Double) -> Double"

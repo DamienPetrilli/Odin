@@ -924,9 +924,7 @@ public struct ScalarState {
 }
 public func unsupportedScalarArgument(_ value: Float16) -> Int { Int(value) }
 public func unsupportedScalarResult(_ value: Int) -> Float16 { Float16(value) }
-public func narrowArray(_ values: [Int16]) -> [Int16] { values }
 public func optionalFloat(_ value: Float?) -> Float? { value }
-public func unsupportedBoolArray(_ values: [Bool]) -> [Bool] { values }
 
 // Bool fields have byte storage but may share native integer registers.
 @frozen public struct BoolOnly {
@@ -1267,6 +1265,7 @@ public func unsupportedOptionalSet(_ values: Set<UInt64>?) -> UInt64 { UInt64(va
 public func setThenOutcomeLater(_ values: Set<SetTracked>, _ outcome: SetPayload) async -> UInt64 { await Task.yield(); return UInt64(values.count) }
 public func setTextLater(_ values: Set<String>) async -> UInt64 { await Task.yield(); return UInt64(values.count) }
 public func unsupportedBoolSet(_ values: Set<Bool>) -> UInt64 { UInt64(values.count) }
+public func unsupportedNarrowSet(_ values: Set<Int16>) -> UInt64 { UInt64(values.count) }
 public func setRecordFirst(_ values: Set<SetRecord>) -> UInt64 { values.first!.ignored }
 public struct SetOwner {
 	private let values: Set<SetTracked>
@@ -1373,6 +1372,61 @@ public func optionalFloatLater(_ value: Float?) async -> Float? {
 	return value
 }
 public func nestedInt8(_ value: Int8??) -> Int8?? { value }
+
+public func appendInt8(_ values: [Int8], _ value: Int8) -> [Int8] {
+	var result = values
+	result.append(value)
+	return result
+}
+public func appendUInt8(_ values: [UInt8], _ value: UInt8) -> [UInt8] {
+	var result = values
+	result.append(value)
+	return result
+}
+nonisolated(unsafe) private var savedWords: [Int16] = []
+public func saveAndEchoWords(_ values: [Int16]) -> [Int16] {
+	savedWords = values
+	return values
+}
+public func takeSavedWord() -> Int16 {
+	defer { savedWords = [] }
+	return savedWords.last ?? 0
+}
+public func echoWords(_ values: [Int16]) -> [Int16] { values }
+public func appendInt16(_ values: [Int16], _ value: Int16) -> [Int16] {
+	var result = values
+	result.append(value)
+	return result
+}
+public func appendUInt16(_ values: [UInt16], _ value: UInt16) -> [UInt16] {
+	var result = values
+	result.append(value)
+	return result
+}
+public func appendInt32(_ values: [Int32], _ value: Int32) -> [Int32] {
+	var result = values
+	result.append(value)
+	return result
+}
+public func appendUInt32(_ values: [UInt32], _ value: UInt32) -> [UInt32] {
+	var result = values
+	result.append(value)
+	return result
+}
+public func appendFloat(_ values: [Float], _ value: Float) -> [Float] {
+	var result = values
+	result.append(value)
+	return result
+}
+public func appendBool(_ values: [Bool], _ value: Bool) -> [Bool] {
+	var result = values
+	result.append(value)
+	return result
+}
+public func boolsLater(_ values: [Bool]) async -> [Bool] {
+	await Task.yield()
+	return values
+}
 
 public func inspectBuffer(_ values: UnsafeBufferPointer<Float>) -> UInt {
 	UInt(bitPattern: values.baseAddress)

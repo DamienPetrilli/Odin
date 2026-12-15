@@ -13,9 +13,15 @@ array_ready, array_go: int
 
 array_worker :: proc "c" (_: rawptr) -> rawptr {
 	context = runtime.default_context()
-	intrinsics.atomic_add(&array_ready, 1)
+	id := intrinsics.atomic_add(&array_ready, 1)
 	for intrinsics.atomic_load(&array_go) == 0 {}
 	for i in 0..<128 {
+		pattern := [?]i16{i16(id), i16(i), -1}
+		input := pattern[:2+i%2]
+		joined := fixture.append_int16(input, i16(id)) or_else panic("Concurrent scalar array")
+		assert(len(joined) == len(input)+1 && joined[len(input)] == i16(id))
+		for v, j in input { assert(joined[j] == v) }
+		delete(joined)
 		words := []u64{u64(i), 17}
 		native := swift.array_from_odin(words) or_else panic("Concurrent array")
 		output := swift.array_to_odin(native, u64) or_else panic("Concurrent copy")

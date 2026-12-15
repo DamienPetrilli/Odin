@@ -21,6 +21,10 @@ exposes its own `Call_Error` union. A nil error means success. Use the module's
 `Call_Error_destroy` to release an owned error. Use its copy procedure to keep
 a second owner. Ordinary assignment can alias storage.
 
+Swift arrays of supported integers, floating-point values and Bool map to
+Odin slices. For example, [Int16] maps to []i16. Swift receives an independent
+copy of the input. Delete a returned scalar slice with the calling allocator.
+
 An unsafe buffer passed to Swift borrows the Odin slice storage. Keep it alive
 for the lifetime required by the Swift procedure. A Bool buffer uses 0 and 1 bytes.
 

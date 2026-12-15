@@ -84,6 +84,24 @@ check_optional_width :: proc(values: []$T, $echo: $Echo, $later: $Later) -> int 
 	return 1+len(values)
 }
 
+check_scalar_array :: proc(values: []$T, $append_value: $Append) {
+	for v, i in values {
+		result := append_value(values[:i], v) or_else panic("Swift Array.append")
+		assert(len(result) == i+1)
+		for item, j in result {
+			assert(scalar_bits(item) == scalar_bits(values[j]))
+		}
+		delete(result)
+	}
+}
+
+bools_received :: proc(task: swift.Task, values: []bool, converted: bool) {
+	assert(converted && take_expected(task) == 0)
+	assert(len(values) == 3 && !values[0] && values[1] && !values[2])
+	delete(values)
+	scalar_calls += 1
+}
+
 tuple_received :: proc(task: swift.Task, count: u64, ready: bool) {
 	assert(count == take_expected(task) && ready == (count != 0))
 	scalar_calls += 1
@@ -242,6 +260,56 @@ check_scalars :: proc() {
 		delete(ints)
 		delete(uints)
 	}
+	check_scalar_array([]i8{0, -1, min(i8), max(i8)}, fixture.append_int8)
+	check_scalar_array([]u8{0, 1, max(u8)}, fixture.append_uint8)
+	check_scalar_array([]i16{0, -1, min(i16), max(i16)}, fixture.append_int16)
+	check_scalar_array([]u16{0, 1, max(u16)}, fixture.append_uint16)
+	check_scalar_array([]i32{0, -1, min(i32), max(i32)}, fixture.append_int32)
+	check_scalar_array([]u32{0, 1, max(u32)}, fixture.append_uint32)
+	check_scalar_array([]f32{0, -1.25, transmute(f32)u32(0x7fc01234), transmute(f32)u32(0x80000000)}, fixture.append_float)
+	check_scalar_array([]bool{false, true, true, false}, fixture.append_bool)
+	bytes: [256]u8
+	for &b, i in bytes { b = u8(i) }
+	raw_flags := transmute([256]bool)bytes
+	normalized := fixture.append_bool(raw_flags[:], true) or_else panic("Bool array")
+	assert(len(normalized) == len(bytes)+1)
+	for flag, i in normalized { assert(transmute(u8)flag == u8(i != 0)) }
+	assert(transmute([256]u8)raw_flags == bytes)
+	delete(normalized)
+	empty := fixture.echo_words(nil) or_else panic("Empty array")
+	assert(len(empty) == 0)
+	delete(empty)
+	// Both sides of the short copy, reuse and bulk copy limits.
+	for count in ([?]int{1, 255, 256, 257, 1023, 1024, 1025, 8192, 16383, 16384, 16385, 32767, 32768, 32769}) {
+		input := make([]i16, count)
+		for &v, i in input { v = i16(i) }
+		input[count-1] = -73
+		result := fixture.save_and_echo_words(input) or_else panic("Shared array")
+		input[count-1] = 14
+		// A later call with the same shape must leave Swift's saved copy intact.
+		other := fixture.append_int16(input, 42) or_else panic("Second array")
+		assert(len(other) == count+1 && other[count] == 42)
+		for v, i in input { assert(other[i] == v) }
+		delete(other)
+		assert(result[count-1] == -73)
+		result[count-1] = 27
+		assert(input[count-1] == 14 && fixture.take_saved_word() == -73)
+		delete(result)
+		{
+			context.allocator = mem.nil_allocator()
+			failed, ok := fixture.save_and_echo_words(input)
+			assert(!ok && len(failed) == 0)
+			failed, ok = fixture.append_int16(input, -1)
+			assert(!ok && len(failed) == 0)
+		}
+		input[count-1] = -27
+		retried := fixture.echo_words(input) or_else panic("Retry after allocation failure")
+		assert(len(retried) == count)
+		for v, i in input { assert(retried[i] == v) }
+		delete(retried)
+		delete(input)
+		assert(fixture.take_saved_word() == 14)
+	}
 	assert(state.allocations == state.frees)
 	context.allocator = state.backing
 
@@ -316,6 +384,10 @@ check_scalars :: proc() {
 	some: Maybe(i8) = min(i8)
 	inner, present = fixture.nested_int8(Maybe(Maybe(i8))(some)).?
 	assert(present && inner.(i8) == min(i8))
+	flags := []bool{false, true, false}
+	track_task(fixture.bools_later(flags, bools_received) or_else panic("Bool array"))
+	flags[0] = true
+	expected += 1
 	deadline := time.tick_now()
 	for scalar_calls != expected {
 		assert(time.tick_since(deadline) < 5*time.Second)

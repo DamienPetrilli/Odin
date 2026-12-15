@@ -158,7 +158,7 @@ conversion separately from Swift `throws` and from acceptance of the start.
 `Bool`, `Int` and `UInt` use native Odin `bool`, `int` and `uint`, including
 scalar async completions, getters and optionals. Int and UInt are 64-bit on the
 supported Darwin arm64 target. Int/UInt arrays use `[]int`/`[]uint` with the same
-copy/ownership rules as the other scalar arrays. Bool arrays remain outside this subset.
+copy and ownership rules as the other scalar arrays.
 
 Swift `Float` and signed and unsigned 8-, 16-, and 32-bit integers import directly
 as `f32`, `i8/u8`, `i16/u16`, and `i32/u32` in synchronous and asynchronous
@@ -351,12 +351,16 @@ Inputs are copied before async start returns, and callback results are independe
 of the completed Swift call frame. These rules do not change native task lifetime
 or cancellation.
 
-Swift `[UInt64]`, `[Int64]`, `[UInt]`, `[Int]`, `[Double]` and `[String]` parameters
-and results map to ordinary Odin `[]u64`, `[]i64`, `[]uint`, `[]int`, `[]f64` and
-`[]string`. Inputs are copied into
-Swift-owned storage before the call (or async start) returns. Results are
-independent copies allocated using `context.allocator`. Delete a returned scalar
-slice; for `[]string`, delete each string and then the slice with that allocator.
+Swift arrays of supported integers, `Float`, `Double`, `Bool` and `String` use
+ordinary Odin slices of the corresponding type. For example, `[Int16]` maps
+to `[]i16`, `[Float]` to `[]f32` and `[Bool]` to `[]bool`. The bridge copies
+input elements into Swift storage before the call or async start returns.
+It normalizes each Boolean to 0 or 1 while copying. Swift can retain the array
+even if you change or free the original slice.
+
+Results are independent copies allocated using `context.allocator`. Delete a
+returned scalar slice with that allocator. For `[]string`, delete each string
+and then the slice.
 An empty result is a successful empty slice. Nested arrays are not yet supported.
 
 Swift array allocation capacity is obtained through Swift's buffer-size ABI,
@@ -365,11 +369,22 @@ The growth fixture compares both capacity and buffer relocations with native
 construction under the same runtime/allocator. No platform malloc-size API is
 called directly by the bridge.
 
-For example, a Swift `func increment(_ values: [UInt64]) -> [UInt64]` is called as:
+Given a Swift function
+
+```swift
+public func appendInt16(_ values: [Int16], _ value: Int16) -> [Int16] {
+    var result = values
+    result.append(value)
+    return result
+}
+```
+
+an Odin procedure returning a final success boolean can use `or_return`.
 
 ```odin
-values := example.increment([]u64{1, 2, 3}) or_return
+values := example.append_int16([]i16{-1, 2}, 3) or_return
 defer delete(values)
+assert(values[2] == 3)
 ```
 
 An async array result adds a final conversion `ok` to its callback:
