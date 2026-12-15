@@ -279,6 +279,15 @@ check_scalars :: proc() {
 	empty := fixture.echo_words(nil) or_else panic("Empty array")
 	assert(len(empty) == 0)
 	delete(empty)
+	// A single size mismatch, then two consecutive misses and a new size.
+	scratch: [1024]i16
+	for count, pass in ([?]int{1024, 1024, 1023, 1024, 1023, 1022, 1022}) {
+		for &v, i in scratch { v = i16(i + pass) }
+		appended := fixture.append_int16(scratch[:count], -1) or_else panic("Varying length")
+		assert(len(appended) == count+1 && appended[count] == -1)
+		for v, i in scratch[:count] { assert(appended[i] == v) }
+		delete(appended)
+	}
 	// Both sides of the short copy, reuse and bulk copy limits.
 	for count in ([?]int{1, 255, 256, 257, 1023, 1024, 1025, 8192, 16383, 16384, 16385, 32767, 32768, 32769}) {
 		input := make([]i16, count)

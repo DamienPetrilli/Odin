@@ -142,7 +142,12 @@ array_body_metadata: rawptr
 // One empty work buffer per scalar type. Take exclusive ownership before
 // looking at it, and overwrite every element before Swift sees it again.
 @(private)
-array_spare: [intrinsics.type_union_variant_count(Array_Element)]rawptr
+Array_Spare :: struct {
+	storage: rawptr,
+	missed:  bool,
+}
+@(private)
+array_spares: [intrinsics.type_union_variant_count(Array_Element)]Array_Spare
 @(private)
 array_spare_limit :: 2*1024
 @(private)
@@ -159,8 +164,8 @@ array_register_cleanup :: proc() {
 
 @(private)
 array_clear_spares :: proc "c" () {
-	for &slot in array_spare {
-		if p := intrinsics.atomic_exchange(&slot, nil); p != nil { array_release(p) }
+	for &spare in array_spares {
+		if p := intrinsics.atomic_exchange(&spare.storage, nil); p != nil { array_release(p) }
 	}
 }
 
@@ -176,11 +181,15 @@ array_finish_input :: proc(value: ^Native_Array, $T: typeid) where intrinsics.ty
 	if header.metadata != intrinsics.atomic_load(&array_storage_types[index]) { return }
 	if u64(header.count) > 32*1024/size_of(T) { return }
 	value^ = {}
-	if header.count <= array_spare_limit/size_of(T) && swift_isUniquelyReferenced_nonNull_native(p) {
+	spare := &array_spares[index]
+	if header.count <= array_spare_limit/size_of(T) &&
+	   intrinsics.atomic_load(&spare.storage) == nil &&
+	   swift_isUniquelyReferenced_nonNull_native(p) {
 		sync.once_do(&array_spare_once, array_register_cleanup)
 		if array_spare_enabled {
 			mem.zero(rawptr(uintptr(p)+size_of(Array_Storage)), int(header.count)*size_of(T))
-			if _, saved := intrinsics.atomic_compare_exchange_strong(&array_spare[index], nil, p); saved { return }
+			intrinsics.atomic_store(&spare.missed, false)
+			if _, saved := intrinsics.atomic_compare_exchange_strong(&spare.storage, nil, p); saved { return }
 		}
 	}
 	array_release(p)
@@ -203,12 +212,20 @@ array_allocate :: proc(count: int, $T: typeid) -> Array_Allocation {
 	when T == string { stride = size_of(Native_String) }
 	else {
 		if count <= array_spare_limit/stride {
-			if p := intrinsics.atomic_exchange(&array_spare[index], nil); p != nil {
+			spare := &array_spares[index]
+			if p := intrinsics.atomic_exchange(&spare.storage, nil); p != nil {
 				header := cast(^Array_Storage)p
 				if header.count == i64(count) {
 					return {p, rawptr(uintptr(p)+size_of(Array_Storage))}
 				}
-				array_release(p)
+				// Keep the spare for one more request on a size mismatch.
+				// Two consecutive misses evict it. This hint never grants
+				// ownership, which always comes from the pointer exchange.
+				saved := false
+				if !intrinsics.atomic_exchange(&spare.missed, true) {
+					_, saved = intrinsics.atomic_compare_exchange_strong(&spare.storage, nil, p)
+				}
+				if !saved { array_release(p) }
 			}
 		}
 	}
