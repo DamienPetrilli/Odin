@@ -1,5 +1,6 @@
 package swift_abi
 
+import "base:intrinsics"
 import "core:time"
 import cf "core:sys/darwin/CoreFoundation"
 import swift "core:sys/darwin/Swift"
@@ -24,6 +25,10 @@ foreign {
 
 	pthread_main_np :: proc "c" () -> i32 ---
 }
+
+#assert(intrinsics.type_proc_calling_convention(proc "com" (this: rawptr)) == .COM)
+#assert(intrinsics.type_proc_calling_convention(type_of(init_probe)) == .Swift)
+#assert(intrinsics.type_proc_calling_convention(type_of(increment)) == .Swift_Async)
 
 Request :: struct {
 	probe:    Fixture_Value,

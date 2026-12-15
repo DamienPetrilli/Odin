@@ -1491,6 +1491,8 @@ gb_internal void init_universal(void) {
 			{"PreserveAll",   ProcCC_PreserveAll},
 
 			{"Vector_Call",   ProcCC_VectorCall},
+
+			{"COM",           ProcCC_COM},
 			{"Swift",         ProcCC_Swift},
 			{"Swift_Async",   ProcCC_SwiftAsync},
 		};

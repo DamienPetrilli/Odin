@@ -2482,6 +2482,7 @@ gb_internal void lb_create_global_variable(lbModule *m, lbGlobalVariable *var) {
 		LLVMSetDLLStorageClass(g.value, LLVMDLLExportStorageClass);
 	} else if (!is_foreign) {
 		LLVM_SET_INTERNAL_WEAK_LINKAGE(g.value);
+		lb_set_separate_modules_visibility(g.value, e);
 	}
 	lb_set_linkage_from_entity_flags(m, g.value, e->flags, !is_foreign);
 	LLVMSetAlignment(g.value, alignment);
@@ -2815,6 +2816,74 @@ gb_internal bool lb_is_module_empty(lbModule *m) {
 	return true;
 }
 
+// NOTE(bill): The C API writes bitcode without a module summary and a linker treats a module without one as regular LTO.
+//
+// The `embed-bitcode` pass writes the module with a ThinLTO summary into `@llvm.embedded.object`; its bytes are the file.
+// 
+// LLVM takes the pass for ELF from LLVM 17 and for COFF from LLVM 22, and stops with a fatal error for anything else.
+//
+// Mach-O and wasm keep plain bitcode and link as regular LTO.
+gb_internal bool lb_lto_bitcode_has_summary(void) {
+	if (is_arch_wasm() || build_context.metrics.os == TargetOs_darwin) {
+		return false;
+	}
+	if (string_contains_string(build_context.metrics.target_triplet, str_lit("-windows"))) {
+		return LLVM_VERSION_MAJOR >= 22;
+	}
+	return true;
+}
+
+// NOTE(bill): A linker compiles LTO bitcode for its own default CPU, plain `x86-64` on amd64 unless a procedure names one.
+//
+// Without these, `-lto` would ignore `-microarch` and `-target-features`, 
+// and LLVM cannot select code built for them, such as an SSSE3 shuffle inlined into a procedure that relies on the default `x86-64-v2`.
+gb_internal void lb_add_lto_target_attributes(lbModule *m) {
+	String cpu      = m->gen->target_cpu;
+	String features = m->gen->target_features;
+	for (LLVMValueRef fn = LLVMGetFirstFunction(m->mod); fn != nullptr; fn = LLVMGetNextFunction(fn)) {
+		if (LLVMIsDeclaration(fn)) {
+			continue;
+		}
+		if (cpu.len != 0 && LLVMGetStringAttributeAtIndex(fn, LLVMAttributeIndex_FunctionIndex, "target-cpu", 10) == nullptr) {
+			lb_add_attribute_to_proc_with_string(m, fn, str_lit("target-cpu"), cpu);
+		}
+		// A procedure with `enable_target_feature` already has these, merged into its own.
+		if (features.len != 0 && LLVMGetStringAttributeAtIndex(fn, LLVMAttributeIndex_FunctionIndex, "target-features", 15) == nullptr) {
+			lb_add_attribute_to_proc_with_string(m, fn, str_lit("target-features"), features);
+		}
+	}
+}
+
+gb_internal bool lb_write_lto_bitcode(lbModule *m, LLVMTargetMachineRef target_machine, String filepath) {
+	char const *path = cast(char const *)filepath.text;
+	lb_add_lto_target_attributes(m);
+	if (!lb_lto_bitcode_has_summary()) {
+		return LLVMWriteBitcodeToFile(m->mod, path) == 0;
+	}
+
+	LLVMPassBuilderOptionsRef pb_options = LLVMCreatePassBuilderOptions();
+	defer (LLVMDisposePassBuilderOptions(pb_options));
+	LLVMErrorRef llvm_err = LLVMRunPasses(m->mod, "embed-bitcode<thinlto;emit-summary>", target_machine, pb_options);
+	if (llvm_err != nullptr) {
+		char *llvm_error = LLVMGetErrorMessage(llvm_err);
+		gb_printf_err("LLVM Error: %s\n", llvm_error);
+		LLVMDisposeErrorMessage(llvm_error);
+		return false;
+	}
+
+	LLVMValueRef embedded = LLVMGetNamedGlobal(m->mod, "llvm.embedded.object");
+	GB_ASSERT(embedded != nullptr);
+	size_t size = 0;
+	char const *data = LLVMGetAsString(LLVMGetInitializer(embedded), &size);
+
+	gbFile f = {};
+	if (gb_file_create(&f, path) != gbFileError_None) {
+		return false;
+	}
+	defer (gb_file_close(&f));
+	return gb_file_write(&f, data, cast(isize)size);
+}
+
 struct lbLLVMEmitWorker {
 	LLVMTargetMachineRef target_machine;
 	LLVMCodeGenFileType code_gen_file_type;
@@ -2830,7 +2899,7 @@ gb_internal WORKER_TASK_PROC(lb_llvm_emit_worker_proc) {
 	auto wd = cast(lbLLVMEmitWorker *)data;
 
 	if (build_context.lto_kind != LTO_None) {
-		if (LLVMWriteBitcodeToFile(wd->m->mod, cast(char *)wd->filepath_obj.text)) {
+		if (!lb_write_lto_bitcode(wd->m, wd->target_machine, wd->filepath_obj)) {
 			gb_printf_err("Failed to write bitcode file: %.*s\n", LIT(wd->filepath_obj));
 			lb_record_worker_failure();
 			return 1;
@@ -3058,6 +3127,73 @@ gb_internal WORKER_TASK_PROC(lb_llvm_module_pass_worker_proc) {
 
 
 
+gb_internal i32 lb_module_kind_order(lbModule *m) {
+	lbGenerator *gen = m->gen;
+	if (m == &gen->default_module) {
+		return 0;
+	}
+	if (m == gen->equal_module) {
+		return 1;
+	}
+	for (lbModule *t : gen->type_info_modules) {
+		if (t == m) {
+			return 2;
+		}
+	}
+	return 3;
+}
+
+// NOTE(bill): a total order of the modules which never looks at timing or an address (the keys of `gen->modules`).
+gb_internal int lb_module_cmp(lbModule *x, lbModule *y) {
+	if (x == y) {
+		return 0;
+	}
+	int cmp = gb_strcmp(x->module_name, y->module_name);
+	if (cmp) {
+		return cmp;
+	}
+	
+	cmp = string_compare(x->pkg ? x->pkg->fullpath : String{}, y->pkg ? y->pkg->fullpath : String{});
+	if (cmp) {
+		return cmp;
+	}
+	
+	cmp = string_compare(x->file ? x->file->fullpath : String{}, y->file ? y->file->fullpath : String{});
+	if (cmp) {
+		return cmp;
+	}
+	
+	cmp = i32_cmp(x->split_part, y->split_part);
+	if (cmp) {
+		return cmp;
+	}
+	
+	cmp = i32_cmp(x->polymorphic_module == x, y->polymorphic_module == y);
+	if (cmp) {
+		return cmp;
+	}
+	
+	cmp = i32_cmp(x->is_debug_types_module, y->is_debug_types_module);
+	if (cmp) {
+		return cmp;
+	}
+	
+	cmp = i32_cmp(lb_module_kind_order(x), lb_module_kind_order(y));
+	GB_ASSERT_MSG(cmp != 0, "Two modules cannot be told apart: %s", x->module_name);
+	return cmp;
+}
+
+gb_internal Array<lbModule *> lb_modules_in_order(lbGenerator *gen, gbAllocator allocator) {
+	auto modules = array_make<lbModule *>(allocator, 0, gen->modules.count);
+	for (auto const &entry : gen->modules) {
+		array_add(&modules, entry.value);
+	}
+	array_sort(modules, [](void const *a, void const *b) -> int {
+		return lb_module_cmp(*cast(lbModule **)a, *cast(lbModule **)b);
+	});
+	return modules;
+}
+
 gb_internal Array<lbModule *> lb_modules_by_cost(lbGenerator *gen) {
 	auto modules = array_make<lbModule *>(temporary_allocator(), 0, gen->modules.count);
 	for (auto const &entry : gen->modules) {
@@ -3069,7 +3205,7 @@ gb_internal Array<lbModule *> lb_modules_by_cost(lbGenerator *gen) {
 		if (x->estimated_cost != y->estimated_cost) {
 			return x->estimated_cost > y->estimated_cost ? -1 : +1;
 		}
-		return gb_strcmp(x->module_name, y->module_name);
+		return lb_module_cmp(x, y);
 	});
 	return modules;
 }
@@ -3221,7 +3357,7 @@ gb_internal String lb_filepath_ll_for_module(lbModule *m) {
 	);
 
 	GB_ASSERT(m->module_name != nullptr);
-	String s = make_string_c(m->module_name);
+	String s = m->file_stem;
 	String prefix = str_lit("odin_package-");
 	if (string_starts_with(s, prefix)) {
 		s.text += prefix.len;
@@ -3263,7 +3399,7 @@ gb_internal String lb_filepath_obj_for_module(lbModule *m) {
 
 	if (USE_SEPARATE_MODULES) {
 		GB_ASSERT(m->module_name != nullptr);
-		String s = make_string_c(m->module_name);
+		String s = m->file_stem;
 		String prefix = str_lit("odin_package");
 		if (string_starts_with(s, prefix)) {
 			s.text += prefix.len;
@@ -3278,12 +3414,7 @@ gb_internal String lb_filepath_obj_for_module(lbModule *m) {
 		}
 		path = gb_string_append_length(path, name.text, name.len);
 	}
-
-	if (use_temporary_directory) {
-		// NOTE(bill): this must be suffixed to ensure it is not conflicting with anything else in the temporary directory
-		path = gb_string_append_fmt(path, "-%p", m);
-	}
-
+	
 	String ext = {};
 
 	if (build_context.lto_kind != LTO_None) {
@@ -3334,9 +3465,13 @@ gb_internal bool lb_llvm_object_generation(lbGenerator *gen, bool do_threading) 
 	char *llvm_error = nullptr;
 	defer (LLVMDisposeMessage(llvm_error));
 
+	// NOTE(bill): the linker takes the objects in this order, and it decides the layout of the executable,
+	// so it is a total order of the modules and never the order of `gen->modules` (whose keys are addresses)
+	auto modules = lb_modules_in_order(gen, heap_allocator());
+	defer (array_free(&modules));
+
 	if (do_threading) {
-		for (auto const &entry : gen->modules) {
-			lbModule *m = entry.value;
+		for (lbModule *m : modules) {
 			if (lb_is_module_empty(m)) {
 				continue;
 			}
@@ -3357,8 +3492,7 @@ gb_internal bool lb_llvm_object_generation(lbGenerator *gen, bool do_threading) 
 		thread_pool_wait(&global_thread_pool);
 		lb_exit_if_worker_failed();
 	} else {
-		for (auto const &entry : gen->modules) {
-			lbModule *m = entry.value;
+		for (lbModule *m : modules) {
 			if (lb_is_module_empty(m)) {
 				continue;
 			}
@@ -3373,7 +3507,7 @@ gb_internal bool lb_llvm_object_generation(lbGenerator *gen, bool do_threading) 
 			TIME_SECTION_WITH_LEN(section_name, gb_string_length(section_name));
 
 			if (build_context.lto_kind != LTO_None) {
-				if (LLVMWriteBitcodeToFile(m->mod, cast(char *)filepath_obj.text)) {
+				if (!lb_write_lto_bitcode(m, m->target_machine, filepath_obj)) {
 					gb_printf_err("Failed to write bitcode file: %.*s\n", LIT(filepath_obj));
 					exit_with_errors();
 					return false;
@@ -3930,6 +4064,7 @@ gb_internal bool lb_generate_code(lbGenerator *gen) {
 	}
 
 	String llvm_cpu = get_final_microarchitecture();
+	gen->target_cpu = copy_string(permanent_allocator(), llvm_cpu);
 	gen->tune_cpu = get_tune_microarchitecture();
 
 	gbString llvm_features = gb_string_make(temporary_allocator(), "");
@@ -4088,6 +4223,7 @@ gb_internal bool lb_generate_code(lbGenerator *gen) {
 			value.type = alloc_type_pointer(t);
 
 			lb_global_type_info_data_entity = alloc_entity_variable(nullptr, make_token_ident(LB_TYPE_INFO_DATA_NAME), t, EntityState_Resolved);
+			lb_set_separate_modules_visibility(g, lb_global_type_info_data_entity);
 			lb_add_entity(m, lb_global_type_info_data_entity, value);
 
 		}
@@ -4339,6 +4475,9 @@ gb_internal bool lb_generate_code(lbGenerator *gen) {
 	if (build_context.ODIN_DEBUG) {
 		for (auto const &entry : builtin_pkg->scope->elements) {
 			Entity *e = entry.value;
+			if (e == nullptr || (e->flags & EntityFlag_Used) == 0) {
+				continue;
+			}
 			lb_add_debug_info_for_global_constant_from_entity(gen, e);
 		}
 	}

@@ -345,8 +345,10 @@ enum ProcCallingConvention : i32 {
 	ProcCC_PreserveAll  = 13,
 
 	ProcCC_VectorCall   = 14,
-	ProcCC_Swift        = 15,
-	ProcCC_SwiftAsync   = 16,
+
+	ProcCC_COM          = 15,
+	ProcCC_Swift        = 16,
+	ProcCC_SwiftAsync   = 17,
 
 	ProcCC_MAX,
 
@@ -370,6 +372,7 @@ gb_global char const *proc_calling_convention_strings[ProcCC_MAX] = {
 	"preserve/most",
 	"preserve/all",
 	"vectorcall",
+	"com",
 	"swift",
 	"swift/async",
 };

@@ -4839,6 +4839,20 @@ gb_internal bool check_procedure_type(CheckerContext *ctx, Type *type, Ast *proc
 	type->Proc.diverging            = pt->diverging;
 	type->Proc.optional_ok          = optional_ok;
 
+	if (cc == ProcCC_COM) {
+		// NOTE(bill): A "com" procedure is a method of an interface called with the interface pointer (`this`) first.
+		// On Windows, a struct, union, or array result comes back through a hidden pointer passed after it.
+		Entity *first = param_count > 0 ? params->Tuple.variables[0] : nullptr;
+		if (first == nullptr || first->kind != Entity_Variable) {
+			error(proc_type_node, "A \"com\" procedure takes the interface pointer as its first parameter");
+		} else if (!is_type_polymorphic(first->type) &&
+		           !is_type_pointer(first->type) && !is_type_multi_pointer(first->type) && !is_type_rawptr(first->type)) {
+			gbString s = type_to_string(first->type);
+			error(first->token, "The first parameter of a \"com\" procedure must be the interface pointer, got '%s'", s);
+			gb_string_free(s);
+		}
+	}
+
 	bool is_polymorphic = false;
 	for (isize i = 0; i < param_count; i++) {
 		Entity *e = params->Tuple.variables[i];
@@ -4863,6 +4877,7 @@ gb_internal bool check_procedure_type(CheckerContext *ctx, Type *type, Ast *proc
 			case ProcCC_Odin:
 			case ProcCC_Contextless:
 			case ProcCC_VectorCall:
+			case ProcCC_COM:
 				error(e->token, "Calling convention does not support #c_vararg");
 				break;
 			}
@@ -5720,8 +5735,6 @@ gb_internal bool check_type_internal(CheckerContext *ctx, Ast *e, Type **type, T
 	case_ast_node(i, Ident, e);
 		Operand o = {};
 		Entity *entity = check_ident(ctx, &o, e, named_type, nullptr, false);
-		gb_unused(entity);
-
 		gbString err_str = nullptr;
 		defer (gb_string_free(err_str));
 
@@ -5746,10 +5759,27 @@ gb_internal bool check_type_internal(CheckerContext *ctx, Ast *e, Type **type, T
 			error(e, "'%s' used as a type", err_str);
 			break;
 
-		default:
+		default: {
+			ERROR_BLOCK();
 			err_str = expr_to_string(e);
 			error(e, "'%s' used as a type when not a type", err_str);
+
+			// NOTE(bill): a variable which hides a type of the same name is the usual cause, e.g. 'proc(x: x)' nested in a procedure which has its own 'x'
+			if (entity != nullptr && entity->kind == Entity_Variable &&
+			    entity->scope != nullptr && entity->scope->parent != nullptr) {
+				Entity *shadowed = scope_lookup(entity->scope->parent, e->Ident.interned, e->Ident.hash);
+				if (shadowed != nullptr && shadowed->kind == Entity_TypeName) {
+					char const *what = (entity->flags & EntityFlag_Param) ? "parameter" : "variable";
+					error_line("\tNote: '%s' is the %s declared at %s\n", err_str, what, token_pos_to_string(entity->token.pos));
+					if (shadowed->token.pos.line != 0) {
+						error_line("\t      It shadows the type '%s' declared at %s\n", err_str, token_pos_to_string(shadowed->token.pos));
+					} else {
+						error_line("\t      It shadows the type '%s'\n", err_str);
+					}
+				}
+			}
 			break;
+		}
 		}
 	case_end;
 

@@ -93,6 +93,14 @@ else
 	exit 1
 fi
 
+if [[ $($ODIN check ../test_issue_7514 -vet-cast -no-entry-point $COMMON_CHECK 2>&1 >/dev/null | grep -c "preferred since both are integers") -eq 2 &&
+      $($ODIN check ../test_issue_7514 -vet-cast -no-entry-point $COMMON_CHECK 2>&1 >/dev/null | grep -c "identical type") -eq 0 ]]; then
+	echo "SUCCESSFUL 2/2"
+else
+	echo "SUCCESSFUL 0/2"
+	exit 1
+fi
+
 $ODIN check ../test_issue_7429 $COMMON_CHECK
 $ODIN check ../test_issue_7662 $COMMON_CHECK
 $ODIN check ../test_issue_7260 -no-entry-point $COMMON_CHECK
@@ -182,7 +190,13 @@ else
 	exit 1
 fi
 
-if [[ $($ODIN check ../test_signature_scope $COMMON_CHECK 2>&1 >/dev/null | grep -c "Error:") -eq 13 ]]; then
+if [[ $($ODIN check ../test_signature_scope $COMMON_CHECK 2>&1 >/dev/null | grep -c "Error:") -eq 14 ]]; then
+	echo "SUCCESSFUL 1/1"
+else
+	echo "SUCCESSFUL 0/1"
+	exit 1
+fi
+if [[ $($ODIN check ../test_signature_scope $COMMON_CHECK 2>&1 >/dev/null | grep -c "It shadows the type") -eq 2 ]]; then
 	echo "SUCCESSFUL 1/1"
 else
 	echo "SUCCESSFUL 0/1"
@@ -288,7 +302,7 @@ else
 	exit 1
 fi
 
-if [[ $($ODIN check ../test_issue_ellipsis_type_call -no-entry-point $COMMON_CHECK 2>&1 >/dev/null | grep -c "Error:") -eq 10 ]]; then
+if [[ $($ODIN check ../test_issue_ellipsis_type_call -no-entry-point $COMMON_CHECK 2>&1 >/dev/null | grep -c "Error:") -eq 6 ]]; then
 	echo "SUCCESSFUL 1/1"
 else
 	echo "SUCCESSFUL 0/1"
@@ -296,6 +310,37 @@ else
 fi
 
 if [[ $($ODIN check ../test_issue_integer_literal_exponent -no-entry-point $COMMON_CHECK 2>&1 >/dev/null | grep -c "Error:") -eq 1 ]]; then
+	echo "SUCCESSFUL 1/1"
+else
+	echo "SUCCESSFUL 0/1"
+	exit 1
+fi
+
+if [[ $($ODIN check ../test_issue_imaginary_literal -no-entry-point $COMMON_CHECK 2>&1 >/dev/null | grep -c "Invalid imaginary literal") -eq 7 ]] &&
+   [[ $($ODIN check ../test_issue_imaginary_literal -no-entry-point $COMMON_CHECK 2>&1 >/dev/null | grep -c "Error:") -eq 7 ]]; then
+	echo "SUCCESSFUL 1/1"
+else
+	echo "SUCCESSFUL 0/1"
+	exit 1
+fi
+
+if [[ $($ODIN check ../test_issue_escape_out_of_range -no-entry-point $COMMON_CHECK 2>&1 >/dev/null | grep -c "Error:") -eq 4 ]]; then
+	echo "SUCCESSFUL 1/1"
+else
+	echo "SUCCESSFUL 0/1"
+	exit 1
+fi
+
+if [[ $($ODIN check ../test_issue_missing_operand_type -no-entry-point $COMMON_CHECK 2>&1 >/dev/null | grep -c "Expected an operand") -eq 32 ]] &&
+   [[ $($ODIN check ../test_issue_missing_operand_type -no-entry-point $COMMON_CHECK 2>&1 >/dev/null | grep -c "Error:") -eq 34 ]]; then
+	echo "SUCCESSFUL 1/1"
+else
+	echo "SUCCESSFUL 0/1"
+	exit 1
+fi
+
+if [[ $($ODIN check ../test_issue_or_branch_postfix -no-entry-point $COMMON_CHECK 2>&1 >/dev/null | grep -c "Syntax Error: 'or_") -eq 5 ]] &&
+   [[ $($ODIN check ../test_issue_or_branch_postfix -no-entry-point $COMMON_CHECK 2>&1 >/dev/null | grep -c "Error:") -eq 5 ]]; then
 	echo "SUCCESSFUL 1/1"
 else
 	echo "SUCCESSFUL 0/1"
@@ -543,6 +588,16 @@ else
 fi
 
 if [[ $($ODIN check ../test_issue_8513_errors $COMMON_CHECK 2>&1 >/dev/null | grep -c "Error:") -eq 3 ]]; then
+	echo "SUCCESSFUL 1/1"
+else
+	echo "SUCCESSFUL 0/1"
+	exit 1
+fi
+
+$ODIN check ../test_issue_8819 $COMMON_CHECK
+
+if [[ $($ODIN check ../test_issue_8819_errors $COMMON_CHECK 2>&1 >/dev/null | grep -c "Error: Unreachable defer statement") -eq 2 &&
+      $($ODIN check ../test_issue_8819_errors $COMMON_CHECK 2>&1 >/dev/null | grep -c "Error: Unreachable deferred procedure call") -eq 1 ]]; then
 	echo "SUCCESSFUL 1/1"
 else
 	echo "SUCCESSFUL 0/1"
@@ -937,6 +992,11 @@ $ODIN test ../test_issue_split_globals -define:ODIN_TEST_FANCY=false -vet -stric
 
 $ODIN test ../test_issue_fast_isel_lowering $COMMON -o:none
 
+# The shuffle in this test is SSSE3 on amd64, outside the `x86-64` CPU a linker compiles LTO bitcode for by default
+if [[ $(uname) == Linux ]] && [[ "$(uname -m)" == "x86_64" ]] && command -v ld.lld > /dev/null; then
+	$ODIN test ../test_issue_lto_target_cpu $COMMON -o:speed -lto:thin -linker:lld
+fi
+
 if [[ $($ODIN test ../test_issue_equal_proc_dependencies $COMMON -build-mode:obj 2>&1 | grep -ci "missing procedure") -eq 0 ]]; then
 	echo "SUCCESSFUL 1/1"
 else
@@ -1235,6 +1295,17 @@ elif command -v readelf > /dev/null; then
 	$ODIN build needed/app $COMMON -out:needed/lib/app
 	./needed/lib/app
 	[[ $(readelf -d needed/lib/app | grep -c -F '[libtpneeded.so]') -eq 1 ]]
+fi
+
+# With separate modules, an ELF executable must not replace the runtime of a shared library it links.
+# Odin's own symbols are named `pkg::name`. Neither binary exports any (as with a single module).
+if [[ $(uname) != Darwin ]] && command -v readelf > /dev/null; then
+	rm -rf issue_4273
+	cp -R ../test_issue_4273 issue_4273
+	$ODIN build issue_4273/lib $COMMON -use-separate-modules -build-mode:dll -out:issue_4273/lib/libissue4273.so
+	$ODIN build issue_4273/app $COMMON -use-separate-modules -out:issue_4273/lib/app
+	./issue_4273/lib/app
+	[[ $(readelf --dyn-syms -W issue_4273/lib/libissue4273.so issue_4273/lib/app | grep -c -F '::') -eq 0 ]]
 fi
 
 SYMBOLIZER=""

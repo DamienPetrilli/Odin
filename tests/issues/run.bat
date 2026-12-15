@@ -60,7 +60,8 @@ set ODIN_FULL=%CD%\..\..\..\odin.exe
 %ODIN% check "..\test_issue_soa_of_soa" %COMMON% 2>&1 | find /c "Error:" | findstr /x "8" || exit /b
 %ODIN% check "..\test_issue_soa_column_not_addressable" %COMMON% 2>&1 | find /c "value is not addressable" | findstr /x "3" || exit /b
 %ODIN% check "..\test_issue_soa_column_escape" %COMMON% 2>&1 | find /c "It is unsafe to return" | findstr /x "1" || exit /b
-%ODIN% check "..\test_signature_scope" %COMMON% 2>&1 | find /c "Error:" | findstr /x "13" || exit /b
+%ODIN% check "..\test_signature_scope" %COMMON% 2>&1 | find /c "Error:" | findstr /x "14" || exit /b
+%ODIN% check "..\test_signature_scope" %COMMON% 2>&1 | find /c "It shadows the type" | findstr /x "2" || exit /b
 %ODIN% check "..\test_issue_soa_slice_escape" %COMMON% 2>&1 | find /c "It is unsafe to return" | findstr /x "9" || exit /b
 %ODIN% check "..\test_issue_soa_dynamic_literal" %COMMON% 2>&1 | find /c "cannot be a compound literal" | findstr /x "4" || exit /b
 %ODIN% check "..\test_issue_soa_dynamic_literal" %COMMON% 2>&1 | find /c "Suggestion: Write a fixed set of elements" | findstr /x "4" || exit /b
@@ -81,6 +82,8 @@ set ODIN_FULL=%CD%\..\..\..\odin.exe
 %ODIN% check "..\test_issue_7304" %COMMON% 2>&1 | find /c "9223372036854775808 is not representable by int" | findstr /x "1" || exit /b
 %ODIN% check "..\test_issue_7336" -no-entry-point %COMMON% || exit /b
 %ODIN% check "..\test_issue_7421_tagged_duplicate" %COMMON% 2>&1 | find /c "Error: Duplicate case" | findstr /x "1" || exit /b
+%ODIN% check "..\test_issue_7514" -vet-cast -no-entry-point %COMMON% 2>&1 | find /c "preferred since both are integers" | findstr /x "2" || exit /b
+%ODIN% check "..\test_issue_7514" -vet-cast -no-entry-point %COMMON% 2>&1 | find /c "identical type" | findstr /x "0" || exit /b
 %ODIN% check "..\test_issue_7429" %COMMON% || exit /b
 %ODIN% check "..\test_issue_7708_mismatch" %COMMON% 2>&1 | find /c "Error:" | findstr /x "2" || exit /b
 %ODIN% check "..\test_issue_7938" -no-entry-point %COMMON% 2>&1 | find /c "Error: Missing return statement" | findstr /x "3" || exit /b
@@ -90,11 +93,18 @@ set ODIN_FULL=%CD%\..\..\..\odin.exe
 %ODIN% check "..\test_issue_global_when_cycle_ambiguous" -no-entry-point %COMMON% 2>&1 | find /c "Ambiguous global" | findstr /x "1" || exit /b
 %ODIN% check "..\test_issue_global_when_shadowing" -no-entry-point %COMMON% 2>&1 | find /c "within a global" | findstr /x "2" || exit /b
 %ODIN% check "..\test_issue_nesting_limit" %COMMON% 2>&1 | find /c "nested too deeply" | findstr /x "1" || exit /b
-%ODIN% check "..\test_issue_ellipsis_type_call" -no-entry-point %COMMON% 2>&1 | find /c "Error:" | findstr /x "10" || exit /b
+%ODIN% check "..\test_issue_ellipsis_type_call" -no-entry-point %COMMON% 2>&1 | find /c "Error:" | findstr /x "6" || exit /b
 %ODIN% check "..\test_issue_foreign_redeclaration" -no-entry-point %COMMON% || exit /b
 %ODIN% check "..\test_issue_foreign_import_attributes" -no-entry-point %COMMON% || exit /b
 %ODIN% check "..\test_issue_foreign_redeclaration_mismatch" -no-entry-point %COMMON% 2>&1 | find /c "Error:" | findstr /x "1" || exit /b
 %ODIN% check "..\test_issue_integer_literal_exponent" -no-entry-point %COMMON% 2>&1 | find /c "Error:" | findstr /x "1" || exit /b
+%ODIN% check "..\test_issue_imaginary_literal" -no-entry-point %COMMON% 2>&1 | find /c "Invalid imaginary literal" | findstr /x "7" || exit /b
+%ODIN% check "..\test_issue_imaginary_literal" -no-entry-point %COMMON% 2>&1 | find /c "Error:" | findstr /x "7" || exit /b
+%ODIN% check "..\test_issue_escape_out_of_range" -no-entry-point %COMMON% 2>&1 | find /c "Error:" | findstr /x "4" || exit /b
+%ODIN% check "..\test_issue_missing_operand_type" -no-entry-point %COMMON% 2>&1 | find /c "Expected an operand" | findstr /x "32" || exit /b
+%ODIN% check "..\test_issue_missing_operand_type" -no-entry-point %COMMON% 2>&1 | find /c "Error:" | findstr /x "34" || exit /b
+%ODIN% check "..\test_issue_or_branch_postfix" -no-entry-point %COMMON% 2>&1 | find /c "Syntax Error: 'or_" | findstr /x "5" || exit /b
+%ODIN% check "..\test_issue_or_branch_postfix" -no-entry-point %COMMON% 2>&1 | find /c "Error:" | findstr /x "5" || exit /b
 %ODIN% check "..\test_issue_inferred_default_overflow" -no-entry-point %COMMON% 2>&1 | find /c "Error: Cannot convert numeric value" | findstr /x "6" || exit /b
 %ODIN% check "..\test_issue_fixed_point_scale" %COMMON% 2>&1 | find /c "Error:" | findstr /x "4" || exit /b
 %ODIN% check "..\test_issue_poly_proc_value" %COMMON% 2>&1 | find /c "Error:" | findstr /x "4" || exit /b
@@ -138,6 +148,9 @@ findstr /c:"DW_CC_nocall" dwarf_nocall_windows\*.ll >nul && exit /b 1
 %ODIN% check "..\test_issue_8455" %COMMON% 2>&1 | find /c "Error:" | findstr /x "3" || exit /b
 %ODIN% check "..\test_issue_8455" %COMMON% 2>&1 | find /c "it is a directory" | findstr /x "3" || exit /b
 %ODIN% check "..\test_issue_8513_errors" %COMMON% 2>&1 | find /c "Error:" | findstr /x "3" || exit /b
+%ODIN% check "..\test_issue_8819" %COMMON% || exit /b
+%ODIN% check "..\test_issue_8819_errors" %COMMON% 2>&1 | find /c "Error: Unreachable defer statement" | findstr /x "2" || exit /b
+%ODIN% check "..\test_issue_8819_errors" %COMMON% 2>&1 | find /c "Error: Unreachable deferred procedure call" | findstr /x "1" || exit /b
 %ODIN% check "..\test_issue_7947" %COMMON% 2>&1 | find /c "Error: Unspecialized polymorphic procedure literal" | findstr /x "1" || exit /b
 %ODIN% check "..\test_issue_7502_cycle" -no-entry-point %COMMON% 2>&1 | find /c "Error:" | findstr /x "3" || exit /b
 %ODIN% check "..\test_issue_8097" -no-entry-point %COMMON% 2>&1 | find /c "Error: Invalid use of a polymorphic type" | findstr /x "4" || exit /b
@@ -294,6 +307,8 @@ fc /b pr_7848.cbor pr_7848_again.cbor > nul || exit /b
 %ODIN% test "..\test_issue_split_globals" -define:ODIN_TEST_FANCY=false -vet -strict-style -ignore-unused-defineables -debug || exit /b
 
 %ODIN% test "..\test_issue_fast_isel_lowering" %COMMON% -o:none || exit /b
+
+%ODIN% test "..\test_issue_lto_target_cpu" %COMMON% -o:speed -lto:thin -linker:lld || exit /b
 
 %ODIN% test "..\test_issue_equal_proc_dependencies" %COMMON% -build-mode:obj 2>&1 | find /i /c "missing procedure" | findstr /x "0" || exit /b
 

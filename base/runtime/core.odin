@@ -64,8 +64,10 @@ enum u8 {
 	Preserve_All  = 13,
 
 	Vector_Call   = 14,
-	Swift         = 15,
-	Swift_Async   = 16,
+
+	COM           = 15,
+	Swift         = 16,
+	Swift_Async   = 17,
 }
 */
 Calling_Convention :: type_of(ODIN_DEFAULT_CALLING_CONVENTION)

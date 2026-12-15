@@ -175,6 +175,7 @@ struct lbModule {
 	AstPackage * pkg;  // possibly associated
 	AstFile *    file; // possibly associated
 	char const * module_name;
+	String       file_stem; 
 
 	NamedMetaDataKind metadata_kinds[5];
 	isize metadata_kind_count;
@@ -289,6 +290,7 @@ struct lbGenerator : LinkerData {
 
 	bool modules_in_parallel;
 
+	String target_cpu;
 	String target_features;
 	String tune_cpu; // empty: tune for the target CPU
 
@@ -722,6 +724,7 @@ gb_internal LLVMValueRef llvm_const_named_struct(lbModule *m, Type *t, LLVMValue
 gb_internal LLVMValueRef llvm_const_slice_with_type(lbModule *m, Type *t, LLVMValueRef data, LLVMValueRef len);
 gb_internal LLVMValueRef llvm_const_named_struct_internal(lbModule *m, LLVMTypeRef t, LLVMValueRef *values, isize value_count_);
 gb_internal void lb_set_entity_from_other_modules_linkage_correctly(lbModule *other_module, Entity *e, String const &name);
+gb_internal void lb_set_separate_modules_visibility(LLVMValueRef value, Entity *e);
 
 gb_internal lbValue lb_expr_untyped_const_to_typed(lbModule *m, Ast *expr, Type *t);
 gb_internal bool lb_is_expr_untyped_const(Ast *expr);
@@ -764,6 +767,7 @@ gb_internal LLVMTypeRef OdinLLVMGetArrayElementType(LLVMTypeRef type);
 gb_internal LLVMTypeRef OdinLLVMGetVectorElementType(LLVMTypeRef type);
 
 gb_internal String lb_filepath_ll_for_module(lbModule *m);
+gb_internal Array<lbModule *> lb_modules_in_order(lbGenerator *gen, gbAllocator allocator);
 
 gb_internal LLVMTypeRef lb_type_internal_for_procedures_raw(lbModule *m, Type *type);
 
@@ -871,6 +875,8 @@ lbCallingConventionKind const lb_calling_convention_map[ProcCC_MAX] = {
 	lbCallingConvention_PreserveMost,  // ProcCC_PreserveMost,
 	lbCallingConvention_PreserveAll,   // ProcCC_PreserveAll,
 	lbCallingConvention_X86_VectorCall, // ProcCC_VectorCall,
+
+	lbCallingConvention_C,             // ProcCC_COM, see lb_com_base_calling_convention
 	lbCallingConvention_Swift,         // ProcCC_Swift,
 	lbCallingConvention_SwiftTail,     // ProcCC_SwiftAsync,
 };
