@@ -1,6 +1,36 @@
 // Imported-value arrays share Swift's native storage operations. Element
 // projections use the same explicit ownership rules as standalone values.
 
+// Only compose calls whose checked SIL contract borrows one scalar array
+// and returns an owned array of the same type. Never bypass a runtime guard.
+gb_internal bool swift_import_array_step(SwiftImportFunction const &fn) {
+	if (fn.owner || fn.is_async || fn.is_throwing || fn.runtime_guard || fn.is_main_actor || fn.is_collection) return false;
+	auto array = fn.result.nominal;
+	if (!swift_import_slice(array) || !array->argument->is_scalar) return false;
+	if (fn.parameters.count < 1 || fn.parameters.count > 2) return false;
+	auto const &input = fn.parameters[0];
+	if (input.type.nominal != array || input.consumed) return false;
+	if (fn.parameters.count == 1) return true;
+	auto const &argument = fn.parameters[1].type;
+	return !argument.nominal && make_string_c(argument.odin) == make_string_c(swift_import_slice_element(array));
+}
+
+gb_internal gbString swift_import_emit_array_step(gbString source, SwiftImportFunction const &fn, String name, Array<String> *report) {
+	char const *element = swift_import_slice_element(fn.result.nominal);
+	bool binary = fn.parameters.count == 2;
+	source = gb_string_append_fmt(source, "%.*s :: #force_inline proc(", LIT(name));
+	if (binary) source = gb_string_append_fmt(source, "value: %s", element);
+	source = gb_string_append_fmt(source,
+		") -> swift.Array_Step(%s) {\n"
+		"\treturn {apply = proc \"contextless\" (input: swift.Native_Array, %s: %s) -> swift.Native_Array {\n"
+		"\t\treturn {_swift_%.*s_native(input.storage%s)}\n"
+		"\t}%s}\n}\n\n",
+		element, binary ? "arg" : "_", element, LIT(fn.odin_name), binary ? ", arg" : "", binary ? ", argument = value" : "");
+	if (report) array_add(report, make_string_c(gb_string_append_fmt(gb_string_make(temporary_allocator(), ""),
+		"array step %.*s(%s) -> swift.Array_Step(%s) for %.*s\n", LIT(name), binary ? element : "", element, LIT(fn.odin_name))));
+	return source;
+}
+
 gb_internal String swift_import_array_from(SwiftImportNominal *type, String value) {
 	gbString text = gb_string_make(permanent_allocator(), "");
 	if (swift_import_value_slice(type)) text = gb_string_append_fmt(text, "_swift_%.*s_from(%.*s)", LIT(type->name), LIT(value));

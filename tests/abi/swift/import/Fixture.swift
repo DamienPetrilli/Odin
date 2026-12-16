@@ -1388,11 +1388,30 @@ public func saveAndEchoWords(_ values: [Int16]) -> [Int16] {
 	savedWords = values
 	return values
 }
+public func requireSavedWords(_ values: [Int16]) -> [Int16] {
+	let same = savedWords.withUnsafeBufferPointer { saved in
+		values.withUnsafeBufferPointer { current in saved.baseAddress == current.baseAddress }
+	}
+	precondition(same)
+	return values
+}
 public func takeSavedWord() -> Int16 {
 	defer { savedWords = [] }
 	return savedWords.last ?? 0
 }
 public func echoWords(_ values: [Int16]) -> [Int16] { values }
+// A declared name must win over the optional array composition helper.
+public func mirrorWords(_ values: [Int16]) -> [Int16] { values }
+public func mirrorWordsStep() -> Int16 { 49 }
+public func laterWords(_ values: [Int16]) async -> [Int16] { values }
+public func throwingWords(_ values: [Int16]) throws -> [Int16] { values }
+public func widenWords(_ values: [Int16]) -> [Int32] { values.map(Int32.init) }
+public func repeatWords(_ values: [Int16], _ n: Int) -> [Int16] { Array(values.prefix(n)) }
+public func seedWords() -> [Int16] { [1, 2] }
+public func pairWords(_ values: [Int16], _ x: Int16, _ y: Int16) -> [Int16] { values + [x, y] }
+public func consumeWords(_ values: consuming [Int16]) -> [Int16] { values }
+@available(macOS 99, iOS 99, *)
+public func futureWords(_ values: [Int16]) -> [Int16] { values }
 @inline(never)
 public func appendWordInto(_ input: UnsafeBufferPointer<Int16>, _ value: Int16,
                            _ output: UnsafeMutableBufferPointer<Int16>) -> Bool {

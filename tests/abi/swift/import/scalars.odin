@@ -222,8 +222,62 @@ check_buffer_results :: proc() {
 	assert(state.allocations == 3 && state.frees == 3)
 }
 
+check_array_chain :: proc() {
+	#assert(!#defined(fixture.echo_texts_step))
+	#assert(!#defined(fixture.set_words_step))
+	#assert(!#defined(fixture.later_words_step))
+	#assert(!#defined(fixture.throwing_words_step))
+	#assert(!#defined(fixture.widen_words_step))
+	#assert(!#defined(fixture.repeat_words_step))
+	#assert(!#defined(fixture.seed_words_step))
+	#assert(!#defined(fixture.pair_words_step))
+	#assert(!#defined(fixture.consume_words_step))
+	#assert(!#defined(fixture.future_words_step))
+	#assert(!#defined(fixture.future_words_if_available_step))
+	state := Value_Allocator{backing = context.allocator, remaining = 1}
+	context.allocator = mem.Allocator{procedure = value_allocator, data = &state}
+	input := [?]i16{-4, 17}
+	assert(fixture.mirror_words_step() == 49)
+	echo := fixture.echo_words_step()
+	save := fixture.save_and_echo_words_step()
+	invalid: swift.Array_Step(i16)
+	_, started := swift.array_chain(input[:])
+	assert(!started)
+	_, accepted := swift.array_chain(input[:], save, invalid)
+	assert(!accepted && fixture.take_saved_word() == 0)
+	empty := swift.array_chain(input[:0], echo, echo) or_else panic("Empty chain")
+	assert(empty == nil && state.allocations == 0)
+	result := swift.array_chain(
+		input[:], echo, fixture.append_int16_step(42), save,
+		fixture.require_saved_words_step(), fixture.append_int16_step(91),
+	) or_else panic("Array chain")
+	assert(len(result) == 4 && result[0] == -4 && result[1] == 17 && result[2] == 42 && result[3] == 91)
+	result[1], result[2] = 0, 0
+	delete(result)
+	assert(input[1] == 17 && fixture.take_saved_word() == 42)
+	assert(state.allocations == 1 && state.frees == 1)
+	failed, ok := swift.array_chain(input[:], save, echo)
+	assert(!ok && failed == nil && fixture.take_saved_word() == 17)
+	state.remaining = 1
+	retry := swift.array_chain(input[:], save, echo) or_else panic("Chain retry")
+	retry[1] = -1
+	delete(retry)
+	assert(fixture.take_saved_word() == 17 && state.allocations == 2 && state.frees == 2)
+	state.remaining = -1
+	flags: []bool
+	bits := swift.array_chain(flags, fixture.append_bool_step(true), fixture.append_bool_step(false)) or_else panic("Bool chain")
+	assert(len(bits) == 2 && bits[0] && !bits[1])
+	delete(bits)
+	samples: []f32
+	values := swift.array_chain(samples, fixture.append_float_step(-1.25), fixture.append_float_step(42)) or_else panic("Float chain")
+	assert(len(values) == 2 && values[0] == -1.25 && values[1] == 42)
+	delete(values)
+	assert(state.allocations == state.frees)
+}
+
 check_scalars :: proc() {
 	check_buffer_results()
+	check_array_chain()
 	check_large_tuples()
 	check_tuple_borrows()
 	lo, hi := fixture.packed_tuple(0xfe, 0xfcba)

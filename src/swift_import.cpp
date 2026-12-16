@@ -3065,6 +3065,17 @@ gb_internal bool swift_import_generate(Ast *node, SwiftImportPackage *pkg) {
 		}
 	}
 	for (auto const &rejection : lookup_rejections) swift_import_reject(pkg, rejection.name, rejection.reason, rejection.title);
+	// An optional step must never hide an actual declaration, overload alias
+	// or diagnostic. All of those names are settled at this point.
+	for (auto const &fn : functions) {
+		if (!swift_import_array_step(fn)) continue;
+		String step = concatenate_strings(permanent_allocator(), fn.odin_name, str_lit("_step"));
+		bool taken = false;
+		for (auto name : names) if (name == step) taken = true;
+		for (auto const &other : functions) if (other.base_name == step) taken = true;
+		for (auto const &rejection : pkg->unsupported) if (rejection.name == step) taken = true;
+		if (!taken) source = swift_import_emit_array_step(source, fn, step, report);
+	}
 	for (auto type : types) {
 		if (type->supported && type->is_record && type->projected && !type->owns && !type->is_tuple && !type->external_name.len) {
 			if (!pkg->plain_records.allocator.proc) array_init(&pkg->plain_records, permanent_allocator());

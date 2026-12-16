@@ -385,6 +385,30 @@ Inputs are copied before async start returns, and callback results are independe
 of the completed Swift call frame. These rules do not change native task lifetime
 or cancellation.
 
+When only the last result matters, keep consecutive calls in Swift array
+storage. Given `func appendInt16(_ values: [Int16], _ value: Int16) -> [Int16]`:
+
+```odin
+values := swift.array_chain(input, example.append_int16_step(7), example.append_int16_step(9)) or_return
+defer delete(values)
+```
+
+`array_chain` converts the input once, calls the original Swift functions in
+order and copies only the final result into the current Odin allocator.
+Each step stores a function and an optional scalar argument. You can reuse
+the steps. They own no array storage. A Swift function can retain its argument
+or return it unchanged. An empty list or a zero-valued step fails before
+any call. A final allocation failure returns nil and false after the calls
+have run. Retrying repeats any side effects.
+
+The importer offers `_step` for synchronous, nonthrowing free functions
+taking a borrowed scalar array and returning that same array type. One
+additional argument of the element type is supported. Strings, consuming
+arguments, actor isolation and runtime availability checks are excluded.
+Existing names take precedence. Check `-show-swift-imports` for the
+generated steps. Use ordinary calls when you need an intermediate slice
+or a separate conversion check after each call.
+
 Swift arrays of supported integers, `Float`, `Double`, `Bool` and `String` use
 ordinary Odin slices of the corresponding type. For example, `[Int16]` maps
 to `[]i16`, `[Float]` to `[]f32` and `[Bool]` to `[]bool`. The bridge copies
