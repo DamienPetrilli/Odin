@@ -27,6 +27,8 @@ copy of the input. Delete a returned scalar slice with the calling allocator.
 
 An unsafe buffer passed to Swift borrows the Odin slice storage. Keep it alive
 for the lifetime required by the Swift procedure. A Bool buffer uses 0 and 1 bytes.
+Pass a mutable destination directly to reuse storage. `buffer_result` can
+allocate an independent slice for a synchronous writer that fills it completely.
 
 For the reverse direction, export a supported `proc "swift"` with `@(export)`
 and build the package as a static library. Swift imports the resulting module

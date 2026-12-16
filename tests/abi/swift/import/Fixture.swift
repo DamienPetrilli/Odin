@@ -1393,6 +1393,20 @@ public func takeSavedWord() -> Int16 {
 	return savedWords.last ?? 0
 }
 public func echoWords(_ values: [Int16]) -> [Int16] { values }
+@inline(never)
+public func appendWordInto(_ input: UnsafeBufferPointer<Int16>, _ value: Int16,
+                           _ output: UnsafeMutableBufferPointer<Int16>) -> Bool {
+	guard output.count - 1 == input.count else { return false }
+	if !input.isEmpty {
+		output.baseAddress!.update(from: input.baseAddress!, count: input.count)
+	}
+	output[input.count] = value
+	return true
+}
+public func copyWordsInto(_ input: UnsafeBufferPointer<Int16>, _ output: UnsafeMutableBufferPointer<Int16>) -> Bool {
+	for i in 0..<min(input.count, output.count) { output[i] = input[i] }
+	return input.count == output.count
+}
 public func appendInt16(_ values: [Int16], _ value: Int16) -> [Int16] {
 	var result = values
 	result.append(value)

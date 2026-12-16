@@ -99,6 +99,44 @@ foreign {
 @(private)
 Array_Element :: union #no_nil {bool, i8, u8, i16, u16, i32, u32, i64, u64, int, uint, f32, f64, string}
 
+// Allocate an independent scalar slice and let a synchronous Swift routine
+// initialize it directly. The routine must write every element on success,
+// accept an empty destination for count zero, and retain neither buffer.
+// On failure no partial result escapes. Delete successful results normally.
+buffer_result :: proc{buffer_result_unary, buffer_result_with_argument}
+
+@(private)
+buffer_allocate :: #force_inline proc($T: typeid, count: int) -> ([]T, bool)
+	where intrinsics.type_is_variant_of(Array_Element, T), T != string {
+	if count == 0 { return nil, true }
+	if count < 0 || count > max(int)/size_of(T) { return nil, false }
+	return array_allocate_trivial_buffer(T, count, align_of(T))
+}
+
+@(private, require_results)
+buffer_result_unary :: #force_inline proc(
+	input: []$T, count: int, $write: $Writer,
+) -> (result: []T, ok: bool) #optional_ok {
+	result = buffer_allocate(T, count) or_return
+	if !write(input, result) {
+		delete(result)
+		return nil, false
+	}
+	return result, true
+}
+
+@(private, require_results)
+buffer_result_with_argument :: #force_inline proc(
+	input: []$T, count: int, $write: $Writer, value: T,
+) -> (result: []T, ok: bool) #optional_ok {
+	result = buffer_allocate(T, count) or_return
+	if !write(input, value, result) {
+		delete(result)
+		return nil, false
+	}
+	return result, true
+}
+
 @(private)
 array_element_metadata :: proc($T: typeid) -> rawptr where intrinsics.type_is_variant_of(Array_Element, T) {
 	when T == u64 { return &array_u64_metadata }
@@ -502,16 +540,9 @@ array_to_trivial :: proc(value: Native_Array, metadata: rawptr, cache: ^Array_Va
 }
 
 @(private)
-array_copy_trivial_buffer :: proc(elements: rawptr, count: int, $T: typeid) -> ([]T, bool) {
-	// Keep small copies inline, use bounded blocks for medium copies,
-	// and leave large transfers to the platform bulk-copy routine.
+array_allocate_trivial_buffer :: #force_inline proc($T: typeid, count, alignment: int) -> ([]T, bool) {
 	byte_count := count*size_of(T)
-	// Use stronger alignment for vector and large bulk copies, retaining
-	// the caller's allocator and ordinary slice deletion.
 	scalar :: intrinsics.type_is_variant_of(Array_Element, T)
-	limit :: 64*1024 when scalar else 32*1024
-	block :: 256 when scalar else 64
-	alignment := max(byte_count <= limit ? 16 : 64, align_of(T))
 	allocator := context.allocator
 	if allocator.procedure == nil { return nil, false }
 	bytes: []byte
@@ -522,7 +553,21 @@ array_copy_trivial_buffer :: proc(elements: rawptr, count: int, $T: typeid) -> (
 		bytes, err = allocator.procedure(allocator.data, .Alloc_Non_Zeroed, byte_count, alignment, nil, 0, #location())
 	}
 	if err != nil || raw_data(bytes) == nil { return nil, false }
-	values := (cast([^]T)raw_data(bytes))[:count]
+	return (cast([^]T)raw_data(bytes))[:count], true
+}
+
+@(private)
+array_copy_trivial_buffer :: proc(elements: rawptr, count: int, $T: typeid) -> (values: []T, ok: bool) {
+	// Keep small copies inline, use bounded blocks for medium copies,
+	// and leave large transfers to the platform bulk-copy routine.
+	byte_count := count*size_of(T)
+	// Use stronger alignment for vector and large bulk copies, retaining
+	// the caller's allocator and ordinary slice deletion.
+	scalar :: intrinsics.type_is_variant_of(Array_Element, T)
+	limit :: 64*1024 when scalar else 32*1024
+	block :: 256 when scalar else 64
+	alignment := max(byte_count <= limit ? 16 : 64, align_of(T))
+	values = array_allocate_trivial_buffer(T, count, alignment) or_return
 	if byte_count <= 512 {
 		source := cast([^]T)elements
 		for &value, index in values { value = source[index] }

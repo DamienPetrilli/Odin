@@ -176,6 +176,40 @@ bytes. When the source is a foreign byte buffer, initialize the Odin flags with
 Keep the storage alive for the lifetime documented by the Swift callee. The
 importer rejects async capture and returned views for these borrowed types.
 
+For a known result size, a synchronous Swift entry point can fill storage
+provided by Odin. For example, given disjoint buffers of initialized scalars
+or a fresh destination that will be fully written:
+
+```swift
+@inline(never)
+public func appendWordInto(_ input: UnsafeBufferPointer<Int16>, _ value: Int16,
+                           _ output: UnsafeMutableBufferPointer<Int16>) -> Bool {
+	guard output.count - 1 == input.count else { return false }
+	if !input.isEmpty {
+		output.baseAddress!.update(from: input.baseAddress!, count: input.count)
+	}
+	output[input.count] = value
+	return true
+}
+```
+
+```odin
+// Reuse a destination. Neither buffer may escape the call.
+if !example.append_word_into(input, 42, destination) { return false }
+
+// Or request independent storage through context.allocator.
+values := swift.buffer_result(input, len(input)+1, example.append_word_into, 42) or_return
+defer delete(values)
+```
+
+Import `swift "core:sys/darwin/Swift"`. The writer takes a read-only buffer,
+an optional scalar of that element type and a mutable buffer of the same type.
+It must fully initialize the destination before returning true. A false result
+discards the allocation, including any partial writes. A direct call using
+your own destination leaves any partial writes visible. Count zero passes
+an empty destination to the writer. Negative or overflowing counts and
+allocation failures return false before the call.
+
 Copyable, escapable resilient structs use typed addresses backed by Swift
 metadata. Struct constructors, methods, getters and nested types are supported when
 inspection confirms their native calling convention. `Type_copy` creates an independent owned value;

@@ -182,7 +182,48 @@ throwing_wide_received :: proc(task: swift.Task, n: u64, weight: f64, low: i64, 
 	scalar_calls += 1
 }
 
+check_buffer_results :: proc() {
+	state := Value_Allocator{backing = context.allocator, remaining = -1}
+	context.allocator = mem.Allocator{procedure = value_allocator, data = &state}
+	input := [?]i16{min(i16), 0, max(i16)}
+	guarded := [?]i16{-1, 0, 0, 0, 0, -2}
+	assert(!fixture.append_word_into(input[:], 7, guarded[1:4]))
+	assert(!fixture.append_word_into(input[:], 7, guarded[1:]))
+	assert(guarded == [6]i16{-1, 0, 0, 0, 0, -2})
+	assert(fixture.append_word_into(input[:], 7, guarded[1:5]))
+	assert(guarded == [6]i16{-1, min(i16), 0, max(i16), 7, -2})
+	assert(fixture.append_word_into(nil, 8, guarded[1:2]) && guarded[1] == 8)
+	assert(!fixture.append_word_into(nil, 8, nil))
+	empty, valid := swift.buffer_result(input[:0], 0, fixture.copy_words_into)
+	assert(valid && empty == nil)
+	for count in ([]int{-1, max(int)}) {
+		bad, ok := swift.buffer_result(input[:], count, fixture.copy_words_into)
+		assert(!ok && bad == nil)
+	}
+	assert(state.allocations == 0)
+	partial, copied := swift.buffer_result(input[:], 2, fixture.copy_words_into)
+	assert(!copied && partial == nil && state.allocations == 1 && state.frees == 1)
+	state.remaining = 0
+	failed, ok := swift.buffer_result(input[:], 4, fixture.append_word_into, 7)
+	assert(!ok && failed == nil && state.allocations == 1)
+	{
+		context.allocator = {}
+		missing, made := swift.buffer_result(input[:], 3, fixture.copy_words_into)
+		assert(!made && missing == nil)
+	}
+	state.remaining = 1
+	rejected, wrote := swift.buffer_result(input[:], 3, fixture.append_word_into, 7)
+	assert(!wrote && rejected == nil && state.allocations == 2 && state.frees == 2)
+	state.remaining = 1
+	result := swift.buffer_result(input[:], 4, fixture.append_word_into, 7) or_else panic("Buffer retry")
+	input[0] = 9
+	assert(len(result) == 4 && result[0] == min(i16) && result[1] == 0 && result[2] == max(i16) && result[3] == 7)
+	delete(result)
+	assert(state.allocations == 3 && state.frees == 3)
+}
+
 check_scalars :: proc() {
+	check_buffer_results()
 	check_large_tuples()
 	check_tuple_borrows()
 	lo, hi := fixture.packed_tuple(0xfe, 0xfcba)
