@@ -63,6 +63,7 @@ gb_global Timings global_timings = {0};
 #include "checker.hpp"
 
 #include "asm_tables.cpp"
+#include "glibc.cpp"
 
 #include "parser.cpp"
 #include "checker.cpp"
@@ -479,6 +480,7 @@ enum BuildFlagKind {
 	BuildFlag_NoDynamicLiterals,
 	BuildFlag_DynamicLiterals,
 	BuildFlag_NoCRT,
+	BuildFlag_ChainLoader,
 	BuildFlag_NoRPath,
 	BuildFlag_NoEntryPoint,
 	BuildFlag_NoEscapeAnalysis,
@@ -525,6 +527,7 @@ enum BuildFlagKind {
 	BuildFlag_TargetFeatures,
 	BuildFlag_StrictTargetFeatures,
 	BuildFlag_MinimumOSVersion,
+	BuildFlag_MinimumGlibcVersion,
 	BuildFlag_NoThreadLocal,
 
 	BuildFlag_RelocMode,
@@ -597,10 +600,10 @@ enum BuildFlagKind {
 
 #if defined(GB_SYSTEM_WINDOWS)
 	BuildFlag_IgnoreVsSearch,
+#endif
 	BuildFlag_ResourceFile,
 	BuildFlag_WindowsPdbName,
 	BuildFlag_Subsystem,
-#endif
 
 	BuildFlag_AndroidKeystore,
 	BuildFlag_AndroidKeystoreAlias,
@@ -689,6 +692,7 @@ gb_internal bool parse_build_flags(Array<String> args) {
 	add_flag(&build_flags, BuildFlag_NoDynamicLiterals,       str_lit("no-dynamic-literals"),       BuildFlagParam_None,    Command__does_check);
 	add_flag(&build_flags, BuildFlag_DynamicLiterals,         str_lit("dynamic-literals"),          BuildFlagParam_None,    Command__does_check);
 	add_flag(&build_flags, BuildFlag_NoCRT,                   str_lit("no-crt"),                    BuildFlagParam_None,    Command__does_build);
+	add_flag(&build_flags, BuildFlag_ChainLoader,             str_lit("chain-loader"),              BuildFlagParam_None,    Command__does_check);
 	add_flag(&build_flags, BuildFlag_NoRPath,                 str_lit("no-rpath"),                  BuildFlagParam_None,    Command__does_build);
 	add_flag(&build_flags, BuildFlag_NoEntryPoint,            str_lit("no-entry-point"),            BuildFlagParam_None,    Command__does_check &~ Command_test);
 	add_flag(&build_flags, BuildFlag_NoEscapeAnalysis,        str_lit("no-escape-analysis"),        BuildFlagParam_None,    Command__does_check);
@@ -735,6 +739,7 @@ gb_internal bool parse_build_flags(Array<String> args) {
 	add_flag(&build_flags, BuildFlag_TargetFeatures,          str_lit("target-features"),           BuildFlagParam_String,  Command__does_build);
 	add_flag(&build_flags, BuildFlag_StrictTargetFeatures,    str_lit("strict-target-features"),    BuildFlagParam_None,    Command__does_build);
 	add_flag(&build_flags, BuildFlag_MinimumOSVersion,        str_lit("minimum-os-version"),        BuildFlagParam_String,  Command__does_check | Command_bundle_android);
+	add_flag(&build_flags, BuildFlag_MinimumGlibcVersion,     str_lit("minimum-glibc-version"),     BuildFlagParam_String,  Command__does_check);
 
 	add_flag(&build_flags, BuildFlag_RelocMode,               str_lit("reloc-mode"),                BuildFlagParam_String,  Command__does_build);
 	add_flag(&build_flags, BuildFlag_StackProtector,          str_lit("stack-protector"),           BuildFlagParam_String,  Command__does_build);
@@ -807,10 +812,10 @@ gb_internal bool parse_build_flags(Array<String> args) {
 
 #if defined(GB_SYSTEM_WINDOWS)
 	add_flag(&build_flags, BuildFlag_IgnoreVsSearch,          str_lit("ignore-vs-search"),          BuildFlagParam_None,    Command__does_build);
+#endif
 	add_flag(&build_flags, BuildFlag_ResourceFile,            str_lit("resource"),                  BuildFlagParam_String,  Command__does_build);
 	add_flag(&build_flags, BuildFlag_WindowsPdbName,          str_lit("pdb-name"),                  BuildFlagParam_String,  Command__does_build);
 	add_flag(&build_flags, BuildFlag_Subsystem,               str_lit("subsystem"),                 BuildFlagParam_String,  Command__does_build);
-#endif
 
 	add_flag(&build_flags, BuildFlag_AndroidKeystore,         str_lit("android-keystore"),          BuildFlagParam_String,  Command_bundle_android);
 	add_flag(&build_flags, BuildFlag_AndroidKeystoreAlias,    str_lit("android-keystore-alias"),    BuildFlagParam_String,  Command_bundle_android);
@@ -1492,6 +1497,9 @@ gb_internal bool parse_build_flags(Array<String> args) {
 						case BuildFlag_NoCRT:
 							build_context.no_crt = true;
 							break;
+						case BuildFlag_ChainLoader:
+							build_context.chain_loader = true;
+							break;
 						case BuildFlag_NoRPath:
 							build_context.no_rpath = true;
 							break;
@@ -1653,6 +1661,11 @@ gb_internal bool parse_build_flags(Array<String> args) {
 							GB_ASSERT(value.kind == ExactValue_String);
 							build_context.minimum_os_version_string = value.value_string;
 							build_context.minimum_os_version_string_given = true;
+							break;
+						}
+						case BuildFlag_MinimumGlibcVersion: {
+							GB_ASSERT(value.kind == ExactValue_String);
+							build_context.minimum_glibc_version_string = value.value_string;
 							break;
 						}
 						case BuildFlag_RelocMode: {
@@ -1890,6 +1903,7 @@ gb_internal bool parse_build_flags(Array<String> args) {
 
 						case BuildFlag_PrintLinkerFlags:
 							build_context.print_linker_flags = true;
+							build_context.keep_object_files  = true;
 							break;
 
 						case BuildFlag_IntegerDivisionByZero:
@@ -2035,6 +2049,7 @@ gb_internal bool parse_build_flags(Array<String> args) {
 							build_context.ignore_microsoft_magic = true;
 							break;
 						}
+					#endif
 						case BuildFlag_ResourceFile: {
 							GB_ASSERT(value.kind == ExactValue_String);
 							String path = value.value_string;
@@ -2122,7 +2137,6 @@ gb_internal bool parse_build_flags(Array<String> args) {
 							}
 							break;
 						}
-					#endif
 
 						case BuildFlag_AndroidKeystore:
 							GB_ASSERT(value.kind == ExactValue_String);
@@ -2229,6 +2243,14 @@ gb_internal bool parse_build_flags(Array<String> args) {
 	return !bad_flags;
 }
 
+gb_internal void json_escape_string(gbString *s, String str) {
+	*s = gb_string_appendc(*s, "\"");
+	for (isize i = 0; i < str.len; i++) {
+		*s = json_escape_char(*s, str[i]);
+	}
+	*s = gb_string_appendc(*s, "\"");
+}
+
 gb_internal void timings_export_all(Timings *t, Checker *c, bool timings_are_finalized = false) {
 	GB_ASSERT((!(build_context.export_timings_format == TimingsExportUnspecified) && build_context.export_timings_file.len > 0));
 
@@ -2282,25 +2304,28 @@ gb_internal void timings_export_all(Timings *t, Checker *c, bool timings_are_fin
 		gb_fprintf(&f, "\t\t{\"name\": \"total_files\",     \"count\": %td},\n", files);
 		gb_fprintf(&f, "\t\t{\"name\": \"total_lines\",     \"count\": %td},\n", lines);
 		gb_fprintf(&f, "\t\t{\"name\": \"total_tokens\",    \"count\": %td},\n", tokens);
-		gb_fprintf(&f, "\t\t{\"name\": \"total_file_size\", \"count\": %td},\n", total_file_size);
+		gb_fprintf(&f, "\t\t{\"name\": \"total_file_size\", \"count\": %td}\n", total_file_size);
 
 		gb_fprintf(&f, "\t],\n");
 
 		gb_fprintf(&f, "\t\"timings\": [\n");
 
 		t->total_time_seconds = time_stamp_as_s(t->total, t->freq);
-		f64 total_time = time_stamp(t->total, t->freq, unit);
+		gbString label = gb_string_make(heap_allocator(), "");
+		defer (gb_string_free(label));
+		auto write_timing = [&](TimeStamp const &ts) {
+			gb_string_clear(label);
+			json_escape_string(&label, ts.label);
+			gb_fprintf(&f, "\t\t{\"name\": %s, \"millis\": %.3f}", label, time_stamp(ts, t->freq, unit));
+		};
 
-		gb_fprintf(&f, "\t\t{\"name\": \"%.*s\", \"millis\": %.3f},\n",
-		    LIT(t->total.label), total_time);
-
+		write_timing(t->total);
 		for (TimeStamp const &ts : t->sections) {
-			f64 section_time = time_stamp(ts, t->freq, unit);
-			gb_fprintf(&f, "\t\t{\"name\": \"%.*s\", \"millis\": %.3f},\n",
-			    LIT(ts.label), section_time);
+			gb_fprintf(&f, ",\n");
+			write_timing(ts);
 		}
 
-		gb_fprintf(&f, "\t],\n");
+		gb_fprintf(&f, "\n\t]\n");
 
 		gb_fprintf(&f, "}\n");
 	} else if (build_context.export_timings_format == TimingsExportCSV) {
@@ -2754,14 +2779,6 @@ gb_internal bool make_escape_path(gbString *s, String path) {
 		*s = gb_string_append_length(*s, &c, 1);
 	}
 	return true;
-}
-
-gb_internal void json_escape_string(gbString *s, String str) {
-	*s = gb_string_appendc(*s, "\"");
-	for (isize i = 0; i < str.len; i++) {
-		*s = json_escape_char(*s, str[i]);
-	}
-	*s = gb_string_appendc(*s, "\"");
 }
 
 gb_internal void export_dependencies(Checker *c) {
@@ -3393,7 +3410,7 @@ gb_internal int print_show_help(String const arg0, String command, String option
 		if (print_flag("-lifetime-markers")) {
 			print_usage_line(2, "Emits lifetime markers for named locals, so that locals from");
 			print_usage_line(2, "non-overlapping scopes may reuse stack.");
-			print_usage_line(2, "Requires '-o:size' or above; no effect with '-sanitize:address'.");
+			print_usage_line(2, "Requires '-o:size' or above. No effect with '-sanitize:address' on LLVM < 21.");
 			print_usage_line(2, "Warning: this applies to every package in the build; using the address");
 			print_usage_line(2, "of a local after the local's declaring scope ended can miscompile.");
 		}
@@ -3455,6 +3472,14 @@ gb_internal int print_show_help(String const arg0, String command, String option
 			print_usage_line(2, "Default: 11.0.0 for macOS, 17.4.0 for iOS, and 34 for Android (29 is the lowest).");
 			print_usage_line(2, "Only used when target is Darwin or subtarget is Android, if given, linking mismatched versions will emit a warning.");
 		}
+
+		if (print_flag("-minimum-glibc-version:<major>.<minor>")) {
+			print_usage_line(2, "Sets the oldest glibc a Linux build runs on, and so ODIN_MINIMUM_GLIBC_VERSION (2.17 is 21700).");
+			print_usage_line(2, "Default: the build host's glibc. The lowest is 2.17 (2.27 on riscv64).");
+			print_usage_line(2, "glibc references are pinned to versions at or below it, and an executable starts through Odin's own _start.");
+			print_usage_line(2, "A binding that needs a newer glibc is an error, and so is an output that needs one after linking.");
+			print_usage_line(2, "A shared library linked by path that needs one is a warning: it ships as its vendor built it.");
+		}
 	}
 
 	if (run_or_build) {
@@ -3469,6 +3494,13 @@ gb_internal int print_show_help(String const arg0, String command, String option
 
 		if (print_flag("-no-crt")) {
 			print_usage_line(2, "Disables automatic linking with the C Run Time.");
+		}
+
+		if (print_flag("-chain-loader")) {
+			print_usage_line(2, "Linux amd64 and arm64 executables only. Links the executable without a dynamic loader (no PT_INTERP).");
+			print_usage_line(2, "At startup it maps the system's own loader, glibc's or musl's, and enters it as the kernel would.");
+			print_usage_line(2, "It then binds its references to shared libraries: on glibc to the versions it was linked against, on musl by name.");
+			print_usage_line(2, "Combine it with -minimum-glibc-version to run on a glibc older than the build machine's.");
 		}
 	}
 
@@ -3567,18 +3599,17 @@ gb_internal int print_show_help(String const arg0, String command, String option
 	}
 
 	if (run_or_build) {
-	#if defined(GB_SYSTEM_WINDOWS)
 		if (print_flag("-pdb-name:<filepath>")) {
 			print_usage_line(2, "[Windows only]");
 			print_usage_line(2, "Defines the generated PDB name when -debug is enabled.");
 			print_usage_line(2, "Example: -pdb-name:different.pdb");
 		}
-	#endif
 	}
 
 	if (build) {
 		if (print_flag("-print-linker-flags")) {
-			print_usage_line(2, "Prints the all of the flags/arguments that will be passed to the linker.");
+			print_usage_line(2, "Prints all of the flags/arguments that will be passed to the linker.");
+			print_usage_line(2, "Keeps the files they name: the objects next to the output, and the others in the temporary directory it reports.");
 		}
 	}
 
@@ -3601,14 +3632,12 @@ gb_internal int print_show_help(String const arg0, String command, String option
 				print_usage_line(3, "-stack-protector:strong");
 		}
 
-	#if defined(GB_SYSTEM_WINDOWS)
 		if (print_flag("-resource:<filepath>")) {
 			print_usage_line(2, "[Windows only]");
 			print_usage_line(2, "Defines the resource file for the executable.");
 			print_usage_line(2, "Example: -resource:path/to/file.rc");
 			print_usage_line(2, "or:      -resource:path/to/file.res for a precompiled one.");
 		}
-	#endif
 
 		if (print_flag("-sanitize:<string>")) {
 			print_usage_line(2, "Enables sanitization analysis.");
@@ -3695,7 +3724,6 @@ gb_internal int print_show_help(String const arg0, String command, String option
 			print_usage_line(2, "This enforces that all generated code uses features supported by the combination of -target, -microarch, and -target-features.");
 		}
 
-	#if defined(GB_SYSTEM_WINDOWS)
 		if (print_flag("-subsystem:<option>")) {
 			print_usage_line(2, "[Windows only]");
 			print_usage_line(2, "Defines the subsystem for the application.");
@@ -3703,7 +3731,6 @@ gb_internal int print_show_help(String const arg0, String command, String option
 				print_usage_line(3, "-subsystem:console");
 				print_usage_line(3, "-subsystem:windows");
 		}
-	#endif
 	}
 
 	if (build) {

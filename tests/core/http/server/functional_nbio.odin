@@ -183,30 +183,51 @@ test_accept_error_recovery_and_oom_cleanup :: proc(t: ^testing.T) {
 	{
 		op: nbio.Operation
 		op.accept.err = .Aborted
-		http._on_accept(&op, &thread)
-		testing.expect(t, thread.curr_accept != nil && thread.curr_accept.type == .Accept, "expected .Aborted to immediately re-arm accept")
-		if thread.curr_accept != nil {
-			nbio.remove(thread.curr_accept)
-			thread.curr_accept = nil
+		http._on_accept(&op, &thread, 0)
+		testing.expect(t, thread.accepts[0] != nil && thread.accepts[0].type == .Accept, "expected .Aborted to immediately re-arm accept")
+		if thread.accepts[0] != nil {
+			nbio.remove(thread.accepts[0])
+			thread.accepts[0] = nil
 		}
 		nbio.tick(timeout = 0)
 	}
 
-	// 2. Resource error (.Insufficient_Resources) schedules backoff timeout in curr_accept and then re-arms .Accept.
+	// With 16 connections per thread, one with more than that keeps 1 accept in flight and the others 3.
+	s._connections = 16
+	for c in ([][2]int{{17, 1}, {16, 3}}) {
+		thread.active_connections = c[0]
+		op: nbio.Operation
+		op.accept.err = .Aborted
+		http._on_accept(&op, &thread, 0)
+		armed := 0
+		for &accept in thread.accepts {
+			if accept != nil {
+				armed += 1
+				nbio.remove(accept)
+				accept = nil
+			}
+		}
+		testing.expect_value(t, armed, c[1])
+		nbio.tick(timeout = 0)
+	}
+	s._connections = 0
+	thread.active_connections = 0
+
+	// 2. Resource error (.Insufficient_Resources) schedules backoff timeout in accepts[0] and then re-arms .Accept.
 	{
 		op: nbio.Operation
 		op.accept.err = .Insufficient_Resources
-		http._on_accept(&op, &thread)
-		testing.expect(t, thread.curr_accept != nil && thread.curr_accept.type == .Timeout, "expected .Insufficient_Resources to schedule backoff timer")
+		http._on_accept(&op, &thread, 0)
+		testing.expect(t, thread.accepts[0] != nil && thread.accepts[0].type == .Timeout, "expected .Insufficient_Resources to schedule backoff timer")
 
 		done := nbio_tick_until(2 * time.Second, &thread, proc(th: ^http.Thread) -> bool {
-			return th.curr_accept != nil && th.curr_accept.type == .Accept
+			return th.accepts[0] != nil && th.accepts[0].type == .Accept
 		})
 		testing.expect(t, done, "timed out waiting for accept backoff timer to re-arm accept")
-		testing.expect(t, thread.curr_accept != nil && thread.curr_accept.type == .Accept, "expected backoff timer callback to re-arm accept")
-		if thread.curr_accept != nil {
-			nbio.remove(thread.curr_accept)
-			thread.curr_accept = nil
+		testing.expect(t, thread.accepts[0] != nil && thread.accepts[0].type == .Accept, "expected backoff timer callback to re-arm accept")
+		if thread.accepts[0] != nil {
+			nbio.remove(thread.accepts[0])
+			thread.accepts[0] = nil
 		}
 		nbio.tick(timeout = 0)
 	}
@@ -217,9 +238,9 @@ test_accept_error_recovery_and_oom_cleanup :: proc(t: ^testing.T) {
 		op.accept.err = .Not_Listening
 		prev_logger := context.logger
 		context.logger = log.nil_logger()
-		http._on_accept(&op, &thread)
+		http._on_accept(&op, &thread, 0)
 		context.logger = prev_logger
-		testing.expect(t, thread.curr_accept == nil, "expected fatal accept error not to re-arm accept")
+		testing.expect(t, thread.accepts[0] == nil, "expected fatal accept error not to re-arm accept")
 		testing.expect(t, sync.atomic_load(&s.shutting_down), "expected fatal accept error to trigger shutdown")
 		testing.expect_value(t, s._serve_err, http.Serve_Error(nbio.Accept_Error.Not_Listening))
 		sync.atomic_store(&s.shutting_down, false)
@@ -277,13 +298,13 @@ test_accept_error_recovery_and_oom_cleanup :: proc(t: ^testing.T) {
 
 		prev_logger := context.logger
 		context.logger = log.nil_logger()
-		http._on_accept(&fake_op, &oom_thread)
+		http._on_accept(&fake_op, &oom_thread, 0)
 		context.logger = prev_logger
 
-		testing.expect(t, oom_thread.curr_accept != nil && oom_thread.curr_accept.type == .Accept, "expected OOM on xar.push to keep accept armed")
-		if oom_thread.curr_accept != nil {
-			nbio.remove(oom_thread.curr_accept)
-			oom_thread.curr_accept = nil
+		testing.expect(t, oom_thread.accepts[0] != nil && oom_thread.accepts[0].type == .Accept, "expected OOM on xar.push to keep accept armed")
+		if oom_thread.accepts[0] != nil {
+			nbio.remove(oom_thread.accepts[0])
+			oom_thread.accepts[0] = nil
 		}
 
 		// Peer socket should immediately observe EOF/closed because _on_accept closed accept_st.client.
@@ -1309,4 +1330,59 @@ test_idle_keepalive_timeout_closes_silently :: proc(t: ^testing.T) {
 		}
 		testing.expectf(t, strings.has_prefix(string(buf[:total]), "HTTP/1.1 408 "), "expected 408 Request Timeout on stalled partial request, got %q", string(buf[:total]))
 	}
+}
+
+@(test)
+test_announced_close_is_honored_after_body_read :: proc(t: ^testing.T) {
+	testing.set_fail_timeout(t, 5 * time.Second)
+
+	// The handler sends the heading and body before reading the request body, so the heading
+	// carries `Connection: close` (unread body). The connection must close even though the body
+	// is fully consumed by the time `respond` is called.
+	handler :: proc(ctx: ^http.Ctx) {
+		if ctx.req.line.target == "/second" {
+			http.respond_plain(ctx, "second")
+			return
+		}
+		http.set_content_length_header(ctx, 2)
+		http.send(ctx, {transmute([]byte)string("ok")})
+		http.body(ctx, proc(ctx: ^http.Ctx, body: []byte, is_partial: bool) {
+			if !is_partial {
+				http.respond(ctx)
+			}
+		})
+	}
+
+	ts: Test_Server
+	port, ok := start_test_server(t, &ts, {handlers = {handler}})
+	if !ok { return }
+	defer stop_test_server(t, &ts)
+
+	sock, derr := net.dial_tcp(net.Endpoint{net.IP4_Loopback, port})
+	if !testing.expect(t, derr == nil, "dial failed") { return }
+	defer net.close(sock)
+	_ = net.set_option(sock, .Receive_Timeout, 2 * time.Second)
+
+	req := transmute([]byte)string(
+		"POST /upload HTTP/1.1\r\nHost: localhost\r\nContent-Length: 5\r\n\r\nhello" +
+		"GET /second HTTP/1.1\r\nHost: localhost\r\n\r\n",
+	)
+	for sent := 0; sent < len(req); {
+		sn, serr := test_send_tcp(sock, req[sent:])
+		if serr != nil || sn <= 0 { break }
+		sent += sn
+	}
+
+	buf: [2048]byte
+	n := 0
+	for n < len(buf) {
+		rn, rerr := test_recv_tcp(sock, buf[n:])
+		if rn > 0 { n += rn }
+		if rerr != nil || rn == 0 { break }
+	}
+	resp := string(buf[:n])
+
+	testing.expect(t, strings.contains(resp, "Connection: close\r\n"), "expected Connection: close in the heading")
+	testing.expect_value(t, strings.count(resp, "HTTP/1.1 200 OK\r\n"), 1)
+	testing.expect(t, !strings.contains(resp, "second"), "request after an announced close must not be served")
 }

@@ -450,17 +450,7 @@ _prepare :: proc(zw: ^Writer, p: ^Pending_Entry, fi: archive.File_Info, data: En
 @(private)
 _entry_name :: proc(zw: ^Writer, path: string, directory: bool) -> (err: Error) {
 	clear(&zw.name)
-	name := path
-	when ODIN_OS == .Windows {
-		if len(name) >= 2 && name[1] == ':' {
-			name = name[2:]
-		}
-	} else when ODIN_OS == .UEFI {
-		if i := strings.index_byte(name, ':'); i >= 0 {
-			name = name[i + 1:]
-		}
-	}
-	append(&zw.name, name) or_return
+	append(&zw.name, archive._strip_volume(path)) or_return
 	when ODIN_OS == .Windows || ODIN_OS == .UEFI {
 		for &c in zw.name {
 			if c == '\\' {
@@ -778,9 +768,9 @@ _chunk :: proc(zw: ^Writer) -> (chunk: []u8, err: Error) {
 _compress :: proc(zw: ^Writer, p: ^Pending_Entry, input: []u8, packed: ^[dynamic]u8, head: []u8) -> (head_len: int, err: Error) {
 	#partial switch p.method {
 	case .Deflate:
-		deflate.compress_raw_to_dynamic(packed, input, deflate.Deflate_Level(p.level), _codec_options(zw), zw.allocator) or_return
+		deflate.compress_raw_to_dynamic(packed, input, deflate.Deflate_Level(p.level), _codec_options(zw), allocator = zw.allocator) or_return
 	case .Deflate64:
-		deflate.compress_raw64_to_dynamic(packed, input, deflate.Deflate_Level(p.level), _codec_options(zw), zw.allocator) or_return
+		deflate.compress_raw64_to_dynamic(packed, input, deflate.Deflate_Level(p.level), _codec_options(zw), allocator = zw.allocator) or_return
 	case .BZip2:
 		bzip2.compress_to_dynamic(packed, input, bzip2.Level(p.level), _codec_options(zw), zw.allocator) or_return
 	case .LZMA:
@@ -819,9 +809,9 @@ _encoder_init :: proc(e: ^Encoder, zw: ^Writer, p: ^Pending_Entry, size: i64, w:
 	options := _codec_options(zw)
 	#partial switch p.method {
 	case .Deflate:
-		deflate.writer_init(&e.deflate, w, .Raw, deflate.Deflate_Level(p.level), options, zw.allocator) or_return
+		deflate.writer_init(&e.deflate, w, .Raw, deflate.Deflate_Level(p.level), options, allocator = zw.allocator) or_return
 	case .Deflate64:
-		deflate.writer_init(&e.deflate, w, .Raw64, deflate.Deflate_Level(p.level), options, zw.allocator) or_return
+		deflate.writer_init(&e.deflate, w, .Raw64, deflate.Deflate_Level(p.level), options, allocator = zw.allocator) or_return
 	case .BZip2:
 		bzip2.writer_init(&e.bzip2, w, bzip2.Level(p.level), options, zw.allocator) or_return
 	case .LZMA:

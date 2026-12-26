@@ -185,7 +185,8 @@ uring_tick :: proc(l: ^Event_Loop, timeout: time.Duration) -> General_Error {
 	return nil
 
 	_check_timeouts :: proc(l: ^Event_Loop) -> (expired: int, cancelled: int, sq_full: bool) {
-		for op in timers_pop_expired(l) {
+		for expired < MAX_TIMERS_PER_TICK {
+			op := timers_pop_expired(l) or_break
 			expired += 1
 			if op.type == .Timeout {
 				_finish_op(op)
@@ -872,11 +873,15 @@ read_callback :: proc(op: ^Operation, res: i32) -> bool {
 poll_exec :: proc(op: ^Operation) {
 	assert(op.type == .Poll)
 
-	events: linux.Fd_Poll_Events
-	switch op.poll.event {
-	case .Receive: events = { .IN }
-	case .Send:    events = { .OUT }
+	if op.poll.events == {} {
+		op.poll.result = .Invalid_Argument
+		push_completed(op.l, op)
+		return
 	}
+
+	events: linux.Fd_Poll_Events
+	if .Receive in op.poll.events { events += { .IN } }
+	if .Send    in op.poll.events { events += { .OUT } }
 
 	fd: linux.Fd
 	switch sock in op.poll.socket {
@@ -908,6 +913,19 @@ poll_callback :: proc(op: ^Operation, res: i32) {
 		}
 
 		return
+	}
+
+	revents := transmute(linux.Fd_Poll_Events)u16(res)
+	if .NVAL in revents {
+		op.poll.result = .Invalid_Argument
+		return
+	}
+
+	if .Receive in op.poll.events && revents & {.IN, .PRI, .ERR, .HUP, .RDHUP} != {} {
+		op.poll.ready += {.Receive}
+	}
+	if .Send in op.poll.events && revents & {.OUT, .ERR, .HUP} != {} {
+		op.poll.ready += {.Send}
 	}
 
 	op.poll.result = .Ready
@@ -975,6 +993,7 @@ sendfile_exec :: proc(op: ^Operation, splice := true) {
 		}
 
 		splice_op := _prep(op.l, proc(_: ^Operation) { debug("sendfile splice helper callback") }, ._Splice)
+		_activate_op(splice_op)
 		splice_op._splice.sendfile = op
 		splice_op._splice.file     = op.sendfile.file
 		splice_op._splice.pipe     = rw[1]
@@ -1122,7 +1141,7 @@ sendfile_callback :: proc(op: ^Operation, res: i32) -> bool {
 
 			debug("sendfile needs to poll")
 
-			poll_op := prep_poll(op.sendfile.socket, .Send, proc(poll_op: ^Operation) {
+			poll_op := prep_poll(op.sendfile.socket, {.Send}, proc(poll_op: ^Operation) {
 				sendfile_op := (^Operation)(poll_op.user_data[0])
 				sendfile_op.sendfile._impl.child = nil
 				#partial switch poll_op.poll.result {

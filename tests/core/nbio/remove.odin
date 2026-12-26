@@ -1,5 +1,6 @@
 package tests_nbio
 
+import "core:container/pool"
 import "core:nbio"
 import "core:testing"
 import "core:time"
@@ -93,8 +94,8 @@ remove_multiple_poll :: proc(t: ^testing.T) {
 
 		hit: bool
 
-		first := nbio.poll(removed_sock, .Receive, on_poll)
-		nbio.poll_poly2(kept_sock, .Receive, t, &hit, on_poll2)
+		first := nbio.poll(removed_sock, {.Receive}, on_poll)
+		nbio.poll_poly2(kept_sock, {.Receive}, t, &hit, on_poll2)
 
 		on_poll :: proc(op: ^nbio.Operation) {
 			log.error("shouldn't be called")
@@ -102,6 +103,7 @@ remove_multiple_poll :: proc(t: ^testing.T) {
 
 		on_poll2 :: proc(op: ^nbio.Operation, t: ^testing.T, hit: ^bool) {
 			ev(t, op.poll.result, nbio.Poll_Result.Ready)
+			ev(t, op.poll.ready, nbio.Poll_Events{.Receive})
 			hit^ = true
 		}
 
@@ -153,7 +155,9 @@ remove_unexecuted_prepared :: proc(t: ^testing.T) {
 		op_send := nbio.prep_send(sock, {buf[:]}, cb)
 		op_send.user_data[0] = &fired
 
-		ev(t, nbio.num_waiting(), 5)
+		l := nbio.current_thread_event_loop()
+		ev(t, nbio.num_waiting(), 0)
+		ev(t, pool.num_outstanding(&l.operation_pool), 5)
 
 		nbio.remove(op_nt)
 		nbio.remove(op_to)
@@ -162,6 +166,7 @@ remove_unexecuted_prepared :: proc(t: ^testing.T) {
 		nbio.remove(op_send)
 
 		ev(t, nbio.num_waiting(), 0)
+		ev(t, pool.num_outstanding(&l.operation_pool), 0)
 		ev(t, nbio.run(), nil)
 		e(t, !fired)
 	}
@@ -278,12 +283,14 @@ cancel_unexecuted_prepared :: proc(t: ^testing.T) {
 		op_to.user_data[0] = &st
 		op_rv := nbio.prep_recv(sock, {buf1[:], buf2[:]}, cb)
 		op_rv.user_data[0] = &st
-		op_pl := nbio.prep_poll(sock, .Receive, cb)
+		op_pl := nbio.prep_poll(sock, {.Receive}, cb)
 		op_pl.user_data[0] = &st
 		op_op := nbio.prep_open(#file, cb)
 		op_op.user_data[0] = &st
 
-		ev(t, nbio.num_waiting(), 5)
+		l := nbio.current_thread_event_loop()
+		ev(t, nbio.num_waiting(), 0)
+		ev(t, pool.num_outstanding(&l.operation_pool), 5)
 
 		nbio.cancel(op_nt)
 		nbio.cancel(op_to)
@@ -291,6 +298,7 @@ cancel_unexecuted_prepared :: proc(t: ^testing.T) {
 		nbio.cancel(op_pl)
 		nbio.cancel(op_op)
 		ev(t, st.count, 0)
+		ev(t, nbio.num_waiting(), 5)
 
 		ev(t, nbio.run(), nil)
 		ev(t, st.count, 5)
@@ -299,6 +307,7 @@ cancel_unexecuted_prepared :: proc(t: ^testing.T) {
 		ev(t, st.poll_res, nbio.Poll_Result.Canceled)
 		ev(t, st.open_err, nbio.FS_Error.Canceled)
 		ev(t, nbio.num_waiting(), 0)
+		ev(t, pool.num_outstanding(&l.operation_pool), 0)
 	}
 }
 

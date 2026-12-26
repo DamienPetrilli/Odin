@@ -39,6 +39,7 @@ Server :: struct {
 	_has_event_loop: bool,
 	_owns_socket:    bool,
 	_serve_err:      Serve_Error,
+	_connections:    int, // of all threads, atomic
 }
 
 Endpoint :: nbio.Endpoint
@@ -188,11 +189,14 @@ _listen :: proc(s: ^Server) -> Listen_Error {
 	return nil
 }
 
+@(private="file")
+MAX_ACCEPTS :: 32
+
 Thread :: struct {
 	s:           ^Server,
 	thread:      ^thread.Thread,
 	event_loop:  ^nbio.Event_Loop,
-	curr_accept: ^nbio.Operation, // PERF: check if having multiple increases performance.
+	accepts:     [MAX_ACCEPTS]^nbio.Operation,
 	curr_date:   ^nbio.Operation,
 	id:          int,
 	connections:        xar.Freelist_Array(Connection, 8),
@@ -388,6 +392,7 @@ Response :: struct {
 		Error,
 	},
 	_content_type:   u8, // 0 = unset, otherwise u8(Mime_Type) + 1
+	_close_announced: bool, // `Connection: close` was written in the heading, so the connection must be closed.
 }
 
 #assert(len(Mime_Type) < 255)
@@ -539,7 +544,7 @@ _server_thread_serve :: proc(thread: ^Thread) {
 		return
 	}
 
-	thread.curr_accept = nbio.accept_poly(thread.s.socket, thread, _on_accept)
+	_arm_accepts(thread)
 
 	_date_update(nil)
 
@@ -572,8 +577,10 @@ _connection_is_idle :: proc(c: ^Connection) -> bool {
 
 @(private="file")
 _server_thread_shutdown :: proc(thread: ^Thread) {
-	nbio.remove(thread.curr_accept)
-	thread.curr_accept = nil
+	for &op in thread.accepts {
+		nbio.remove(op)
+		op = nil
+	}
 
 	nbio.remove(thread.curr_date)
 	thread.curr_date = nil
@@ -682,8 +689,25 @@ shutdown_async :: proc "contextless" (s: ^Server) -> bool {
 @(private="file")
 ACCEPT_RETRY_DELAY :: 50 * time.Millisecond
 
-_on_accept :: proc(op: ^nbio.Operation, thread: ^Thread) {
-	thread.curr_accept = nil
+// An accept gives one connection per tick, so with long ticks a single one leaves connections waiting.
+// Threads with no more connections than the average keep several in flight, the others one, which also
+// keeps the connections spread evenly over the threads.
+@(private="file")
+_arm_accepts :: proc(thread: ^Thread) {
+	n := 1
+	average := sync.atomic_load_explicit(&thread.s._connections, .Relaxed) / max(1, len(thread.s.threads))
+	if thread.active_connections <= average {
+		n = min(1 + average / 8, MAX_ACCEPTS)
+	}
+	for &op, i in thread.accepts[:n] {
+		if op == nil {
+			op = nbio.accept_poly2(thread.s.socket, thread, i, _on_accept)
+		}
+	}
+}
+
+_on_accept :: proc(op: ^nbio.Operation, thread: ^Thread, i: int) {
+	thread.accepts[i] = nil
 
 	if sync.atomic_load(&thread.s.shutting_down) {
 		if op.accept.err == nil && op.accept.client != {} {
@@ -697,15 +721,18 @@ _on_accept :: proc(op: ^nbio.Operation, thread: ^Thread) {
 		case .None:
 			unreachable()
 		case .Aborted, .Interrupted, .Would_Block, .Timeout:
-			thread.curr_accept = nbio.accept_poly(thread.s.socket, thread, _on_accept)
+			_arm_accepts(thread)
 		case .Insufficient_Resources, .Network_Unreachable, .Unknown:
+			if i > 0 {
+				return // The first one, which is always armed, backs off for all.
+			}
 			log.warnf("http[t=%v]: msg=\"accept error, backing off\", err=%v, retry_in=%v", thread.id, op.accept.err, ACCEPT_RETRY_DELAY)
-			thread.curr_accept = nbio.timeout_poly(ACCEPT_RETRY_DELAY, thread, proc(_: ^nbio.Operation, thread: ^Thread) {
-				thread.curr_accept = nil
+			thread.accepts[0] = nbio.timeout_poly(ACCEPT_RETRY_DELAY, thread, proc(_: ^nbio.Operation, thread: ^Thread) {
+				thread.accepts[0] = nil
 				if sync.atomic_load(&thread.s.shutting_down) {
 					return
 				}
-				thread.curr_accept = nbio.accept_poly(thread.s.socket, thread, _on_accept)
+				_arm_accepts(thread)
 			})
 		case .Invalid_Argument, .Unsupported_Socket, .Not_Listening:
 			log.errorf("http[t=%v]: msg=\"fatal accept error, stopping accept loop\", err=%v", thread.id, op.accept.err)
@@ -715,7 +742,7 @@ _on_accept :: proc(op: ^nbio.Operation, thread: ^Thread) {
 		return
 	}
 
-	thread.curr_accept = nbio.accept_poly(thread.s.socket, thread, _on_accept)
+	_arm_accepts(thread)
 
 	c, err := xar.push(&thread.connections, Connection{
 		socket = op.accept.client,
@@ -727,6 +754,7 @@ _on_accept :: proc(op: ^nbio.Operation, thread: ^Thread) {
 		return
 	}
 	thread.active_connections += 1
+	sync.atomic_add_explicit(&thread.s._connections, 1, .Relaxed)
 
 	_ = net.set_option(c.socket, .TCP_Nodelay, true)
 	_serve_connection(c)
@@ -861,6 +889,7 @@ _connection_release :: proc(c: ^Connection) {
 	xar.release(&_td.connections, idx)
 	_td.active_connections -= 1
 	assert(_td.active_connections >= 0)
+	sync.atomic_sub_explicit(&_td.s._connections, 1, .Relaxed)
 }
 
 @(private)
@@ -1433,8 +1462,9 @@ _write_response_heading :: proc(ctx: ^Ctx, extra_cap := 0) -> (err: runtime.Allo
 		append_str(&res._buf, "\r\n") or_return
 	}
 
-	if _response_must_close(c) && !headers_has(res.headers, .Connection) {
+	if _response_must_close(c) && !headers_has_token(&res.headers, .Connection, "close") {
 		append_str(&res._buf, "Connection: close\r\n") or_return
+		res._close_announced = true
 	}
 
 	for i := 0; header, value in headers_iter(&res.headers, &i) {
@@ -1625,7 +1655,7 @@ _check_send_done :: proc(c: ^Connection, skip_graceful := false) {
 
 @(private="file")
 _response_has_close :: proc(res: ^Response) -> bool {
-	return headers_has_token(&res.headers, .Connection, "close")
+	return res._close_announced || headers_has_token(&res.headers, .Connection, "close")
 }
 
 // Determines if the connection needs to be closed after sending the response.

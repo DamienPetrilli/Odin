@@ -1,5 +1,6 @@
 package tests_nbio
 
+import "core:container/pool"
 import "core:log"
 import "core:nbio"
 import "core:net"
@@ -124,9 +125,9 @@ all_poly_work :: proc(tt: ^testing.T) {
 		nbio.timeout_poly2(1, 1, 2, two)
 		nbio.timeout_poly3(1, 1, 2, 3, three)
 
-		nbio.poll_poly(TCP_SOCKET, .Receive, 1, one)
-		nbio.poll_poly2(TCP_SOCKET, .Receive, 1, 2, two)
-		nbio.poll_poly3(TCP_SOCKET, .Receive, 1, 2, 3, three)
+		nbio.poll_poly(TCP_SOCKET, {.Receive}, 1, one)
+		nbio.poll_poly2(TCP_SOCKET, {.Receive}, 1, 2, two)
+		nbio.poll_poly3(TCP_SOCKET, {.Receive}, 1, 2, 3, three)
 
 		nbio.open_poly("", 1, one)
 		nbio.open_poly2("", 1, 2, two)
@@ -158,10 +159,11 @@ two_ops_at_the_same_time :: proc(t: ^testing.T) {
 
 		// Server.
 		{
-			nbio.poll_poly(server, .Receive, t, on_poll)
+			nbio.poll_poly(server, {.Receive}, t, on_poll)
 
 			on_poll :: proc(op: ^nbio.Operation, t: ^testing.T) {
 				ev(t, op.poll.result, nbio.Poll_Result.Ready)
+				ev(t, op.poll.ready, nbio.Poll_Events{.Receive})
 			}
 
 			buf: [128]byte
@@ -437,19 +439,25 @@ detach_and_reattach :: proc(t: ^testing.T) {
 	if event_loop_guard(t) {
 		testing.set_fail_timeout(t, time.Minute)
 
+		l := nbio.current_thread_event_loop()
 		called := false
 		op := nbio.next_tick_poly(&called, proc(_: ^nbio.Operation, called: ^bool) {
 			called^ = true
 		})
 		nbio.detach(op)
-
-		// Loop ticks once for the detached op, then must be reattached manually.
-		ev(t, nbio.tick(0), nil)
-		e(t, called)
 		ev(t, nbio.num_waiting(), 1)
+
+		// Loop ticks once for the detached op; once completed, it no longer keeps the loop waiting,
+		// but remains checked out of the pool until reattached manually.
+		ev(t, nbio.tick(), nil)
+		e(t, called)
+		ev(t, nbio.num_waiting(), 0)
+		ev(t, pool.num_outstanding(&l.operation_pool), 1)
+		ev(t, nbio.tick(), nil)
 
 		nbio.reattach(op)
 		ev(t, nbio.num_waiting(), 0)
+		ev(t, pool.num_outstanding(&l.operation_pool), 0)
 	}
 }
 
@@ -913,4 +921,64 @@ ensure_thread_event_loop_and_fresh_now :: proc(t: ^testing.T) {
 
 	nbio.release_thread_event_loop()
 	ev(t, nbio.backend(), nbio.Backend.None)
+}
+
+@(test)
+close_without_event_loop :: proc(t: ^testing.T) {
+	if !nbio.FULLY_SUPPORTED { return }
+	testing.set_fail_timeout(t, 10 * time.Second)
+	ev(t, nbio.backend(), nbio.Backend.None)
+
+	// Plain `nbio.close` with no active event loop executes synchronously.
+	s1, err1 := net.create_socket(.IP4, .TCP)
+	ev(t, err1, nil)
+	if err1 == nil {
+		called := false
+		// Use a file-level or non-capturing closure via close_poly.
+		op := nbio.close_poly(s1.(net.TCP_Socket), &called, proc(op: ^nbio.Operation, c: ^bool) {
+			c^ = true
+		})
+		ev(t, op, nil)
+		e(t, called)
+	}
+
+	s2, err2 := net.create_socket(.IP4, .TCP)
+	ev(t, err2, nil)
+	if err2 == nil {
+		op := nbio.close(s2.(net.TCP_Socket))
+		ev(t, op, nil)
+	}
+
+	// Cross-thread close of a socket created on an event loop followed by socket reuse on that loop.
+	if event_loop_guard(t) {
+		listener, ep := open_next_available_local_port(t)
+		defer nbio.close(listener)
+
+		sock, serr := nbio.create_tcp_socket(.IP4)
+		ev(t, serr, nil)
+		thr := thread.create_and_start_with_poly_data(sock, proc(s: nbio.TCP_Socket) {
+			ev_op := nbio.close(s)
+			assert(ev_op == nil)
+		}, context)
+		thread.join(thr)
+		thread.destroy(thr)
+
+		// Subsequent accept + dial on the original loop should succeed without stale epoll state.
+		accepted, dialed := false, false
+		nbio.accept_poly(listener, &accepted, proc(op: ^nbio.Operation, ok: ^bool) {
+			ok^ = (op.accept.err == nil)
+			if op.accept.client != 0 {
+				nbio.close(op.accept.client)
+			}
+		})
+		nbio.dial_poly(ep, &dialed, proc(op: ^nbio.Operation, ok: ^bool) {
+			ok^ = (op.dial.err == nil)
+			if op.dial.socket != 0 {
+				nbio.close(op.dial.socket)
+			}
+		})
+		ev(t, nbio.run(), nil)
+		e(t, accepted)
+		e(t, dialed)
+	}
 }

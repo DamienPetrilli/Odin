@@ -55,7 +55,9 @@ _get_current_thread_id :: proc "contextless" () -> int {
 _get_processor_core_count :: proc() -> (core_count: int) {
 	cpu_set: [128]u64
 	if n, err := linux.sched_getaffinity(0, size_of(cpu_set), &cpu_set); err == nil {
-		for set in cpu_set[:n / 8] {
+		// n counts bytes in whole `long`s, so 4 on a 32-bit kernel with up to 32 CPUs. Round up, as the rest of
+		// cpu_set is still zero.
+		for set in cpu_set[:(n + 7) / 8] {
 			core_count += int(intrinsics.count_ones(set))
 		}
 	}
@@ -498,7 +500,7 @@ _process_start :: proc(desc: Process_Desc) -> (process: Process, err: Error) {
 
 	// A relative executable is relative to the current directory of this
 	// process, as on Windows. The child changes into `working_dir` before
-	// `execveat`, so give it the absolute path.
+	// `execve`, so give it the absolute path.
 	if desc.working_dir != "" && !strings.has_prefix(string(exe_path), "/") {
 		current_dir   := get_working_directory(temp_allocator) or_return
 		absolute_path := concatenate({current_dir, "/", string(exe_path)}, temp_allocator) or_return
@@ -616,7 +618,8 @@ _process_start :: proc(desc: Process_Desc) -> (process: Process, err: Error) {
 			}
 		}
 
-		errno = linux.execveat(dir_fd, exe_path, &cargs[0], env)
+		// Not `execveat`, which needs Linux 3.19. The child is in `dir_fd` already.
+		errno = linux.execve(exe_path, &cargs[0], env)
 		assert(errno != nil)
 		write_errno_to_parent_and_abort(child_pipe_fds[WRITE], errno)
 	}

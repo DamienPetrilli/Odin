@@ -2646,12 +2646,30 @@ gb_internal lbProcedure *lb_create_cleanup_runtime(lbModule *main_module) { // C
 
 	lb_begin_procedure_body(p);
 
+	// NOTE(bill): The `@(fini)` procedures run at most once.
+	// A return from `main`, `runtime.exit`, and a manual `runtime._cleanup_runtime` call can all reach here.
+	LLVMTypeRef done_type = LLVMInt8TypeInContext(main_module->ctx);
+	LLVMValueRef done = LLVMAddGlobal(main_module->mod, done_type, "__$cleanup_runtime_done");
+	LLVMSetInitializer(done, LLVMConstNull(done_type));
+	LLVMSetLinkage(done, LLVMInternalLinkage);
+
+	LLVMValueRef was_done = LLVMBuildAtomicRMW(p->builder, LLVMAtomicRMWBinOpXchg, done, LLVMConstInt(done_type, 1, false), LLVMAtomicOrderingSequentiallyConsistent, false);
+
+	lbBlock *run_block  = lb_create_block(p, "cleanup.run");
+	lbBlock *done_block = lb_create_block(p, "cleanup.done");
+	lb_emit_if(p, {LLVMBuildIsNull(p->builder, was_done, ""), t_llvm_bool}, run_block, done_block);
+
+	lb_start_block(p, run_block);
+
 	CheckerInfo *info = main_module->gen->info;
 
 	for (Entity *e : info->fini_procedures) {
 		lbValue value = lb_find_procedure_value_from_entity(main_module, e);
 		lb_emit_call(p, value, {}, ProcInlining_none, ProcTailing_none);
 	}
+
+	lb_emit_jump(p, done_block);
+	lb_start_block(p, done_block);
 
 	lb_end_procedure_body(p);
 
@@ -3122,7 +3140,11 @@ gb_internal WORKER_TASK_PROC(lb_llvm_module_pass_worker_proc) {
 	// by the linker's sanitizer pass.
 	if (build_context.lto_kind == LTO_None) {
 		if (build_context.sanitizer_flags & SanitizerFlag_Address) {
+#if LLVM_VERSION_MAJOR >= 21
+			array_add(&sanitizers, "asan<use-after-scope>");
+#else
 			array_add(&sanitizers, "asan");
+#endif
 		}
 		if (build_context.sanitizer_flags & SanitizerFlag_Memory) {
 			array_add(&sanitizers, "msan");
@@ -3496,6 +3518,114 @@ gb_internal void lb_add_foreign_library_paths(lbGenerator *gen) {
 	}
 }
 
+// NOTE(bill): -minimum-glibc-version pins each glibc reference of a module to the newest version at or below the floor,
+// with `.symver name, name@GLIBC_<version>` in the module's asm. Unpinned, the linker binds a reference to the newest
+// version of the build host's glibc. This runs after the passes, which may have added declarations of their own.
+//
+//   * A module pins the glibc names it declares, and the ones that are no declarations: the calls LLVM makes by itself
+//     when it lowers instructions (`glibc_libcalls`), and `__libc_start_main`, which Odin's own `_start` calls.
+//     Pinning more is no use: under LTO every name with a `.symver` is kept by the link, which can pull a member
+//     out of an archive
+//   * A name the program defines is never pinned, as `.symver` on a defined name defines `name@VERSION`,
+//     and neither is a name bound to a library that is not glibc
+//   * Always `@` and never `@@`, which is an error on an undefined name
+//
+// Below a 2.33 floor, it also hides base:runtime's stand-ins for what `libc_nonshared.a` held (`glibc_stat_wrappers`).
+gb_internal void lb_add_glibc_symbol_versions(lbGenerator *gen) {
+	u32 floor = build_context.minimum_glibc_version;
+
+	auto value_name = [](LLVMValueRef v) -> String {
+		size_t len = 0;
+		char const *text = LLVMGetValueName2(v, &len);
+		return make_string(cast(u8 const *)text, cast(isize)len);
+	};
+
+	// The glibc names the program defines itself, or binds to another library
+	StringSet not_glibc = {};
+	string_set_init(&not_glibc, 64);
+	defer (string_set_destroy(&not_glibc));
+	auto exclude = [&](String name) {
+		if (glibc_symbol_versions(name).count != 0) {
+			string_set_add(&not_glibc, name);
+		}
+	};
+
+	for (Entity *e : gen->info->entities) {
+		String name = {};
+		if (glibc_binding_of(e, &name) == GlibcBinding_Other) {
+			exclude(name);
+		}
+	}
+	for (auto const &entry : gen->modules) {
+		LLVMModuleRef mod = entry.value->mod;
+		for (LLVMValueRef v = LLVMGetFirstFunction(mod); v != nullptr; v = LLVMGetNextFunction(v)) {
+			if (!LLVMIsDeclaration(v)) {
+				exclude(value_name(v));
+			}
+		}
+		for (LLVMValueRef v = LLVMGetFirstGlobal(mod); v != nullptr; v = LLVMGetNextGlobal(v)) {
+			if (!LLVMIsDeclaration(v)) {
+				exclude(value_name(v));
+			}
+		}
+		for (LLVMValueRef v = LLVMGetFirstGlobalAlias(mod); v != nullptr; v = LLVMGetNextGlobalAlias(v)) {
+			exclude(value_name(v));
+		}
+		for (char const *name : glibc_stat_wrappers) {
+			LLVMValueRef v = LLVMGetNamedFunction(mod, name);
+			if (floor < 23300 && v != nullptr && !LLVMIsDeclaration(v)) {
+				LLVMSetVisibility(v, LLVMHiddenVisibility);
+			}
+		}
+	}
+
+	for (auto const &entry : gen->modules) {
+		lbModule *m = entry.value;
+		if (lb_is_module_empty(m)) {
+			continue;
+		}
+
+		StringSet pinned = {};
+		string_set_init(&pinned, 64);
+		defer (string_set_destroy(&pinned));
+
+		gbString s = gb_string_make(heap_allocator(), "");
+		defer (gb_string_free(s));
+
+		auto pin = [&](String name) {
+			if (string_set_exists(&not_glibc, name) || string_set_update(&pinned, name)) {
+				return;
+			}
+			GlibcSymbol const *symbol = glibc_symbol_pin(glibc_symbol_versions(name));
+			if (symbol != nullptr) {
+				String v = glibc_version_to_string(symbol->version);
+				s = gb_string_append_fmt(s, ".symver %.*s, %.*s@GLIBC_%.*s\n", LIT(name), LIT(name), LIT(v));
+			}
+		};
+
+		if (m == &gen->default_module && glibc_has_own_start() && !build_context.chain_loader) {
+			pin(str_lit("__libc_start_main")); // -chain-loader's `_start` reaches it through the stub
+		}
+		for (LLVMValueRef v = LLVMGetFirstFunction(m->mod); v != nullptr; v = LLVMGetNextFunction(v)) {
+			if (LLVMIsDeclaration(v) && LLVMGetIntrinsicID(v) == 0) {
+				pin(value_name(v));
+			}
+		}
+		for (LLVMValueRef v = LLVMGetFirstGlobal(m->mod); v != nullptr; v = LLVMGetNextGlobal(v)) {
+			if (LLVMIsDeclaration(v)) {
+				pin(value_name(v));
+			}
+		}
+		for (char const *name : glibc_libcalls) {
+			pin(make_string_c(name));
+		}
+
+		if (gb_string_length(s) != 0) {
+			LLVMAppendModuleInlineAsm(m->mod, s, gb_string_length(s));
+		}
+	}
+}
+
 gb_internal bool lb_llvm_object_generation(lbGenerator *gen, bool do_threading) {
 	LLVMCodeGenFileType code_gen_file_type = LLVMObjectFile;
 	if (build_context.build_mode == BuildMode_Assembly) {
@@ -3705,6 +3835,10 @@ gb_internal lbProcedure *lb_create_main_procedure(lbModule *m, lbProcedure *star
 		bool return_status = !build_context.no_crt && !is_dll_main && !is_arch_wasm() &&
 		                     build_context.metrics.os != TargetOs_freestanding;
 		if (return_status) {
+			// NOTE(bill): Unlike `runtime.exit`, a return does not run the `@(fini)` procedures.
+			lbValue cleanup_runtime_value = {cleanup_runtime->value, cleanup_runtime->type};
+			lb_emit_call(p, cleanup_runtime_value, {}, ProcInlining_none, ProcTailing_none);
+
 			lbValue status = lb_emit_select(p, result, lb_const_int(m, t_i32, 0), lb_const_int(m, t_i32, 1));
 			LLVMBuildRet(p->builder, status.value);
 		} else {
@@ -4446,6 +4580,12 @@ gb_internal bool lb_generate_code(lbGenerator *gen) {
 		}
 	}
 
+	if (glibc_has_own_start()) {
+		gbString start = build_context.chain_loader ? chain_loader_start_asm() : glibc_start_asm();
+		LLVMAppendModuleInlineAsm(default_module->mod, start, gb_string_length(start));
+		gb_string_free(start);
+	}
+
 	if (build_context.ODIN_DEBUG) {
 		// NOTE(bill): gdb runs the pretty printers of `base/runtime/odin_debugger.py` from the `.debug_gdb_scripts` section of an ELF binary,
 		// once the user trusts its directory; lldb reads no such section.
@@ -4706,6 +4846,11 @@ gb_internal bool lb_generate_code(lbGenerator *gen) {
 
 	TIME_SECTION("LLVM Correct Entity Linkage");
 	lb_correct_entity_linkage(gen);
+
+	if (glibc_version_is_given()) {
+		TIME_SECTION("LLVM glibc Symbol Versions");
+		lb_add_glibc_symbol_versions(gen);
+	}
 
 	if (build_context.build_diagnostics) {
 		lb_do_build_diagnostics(gen);

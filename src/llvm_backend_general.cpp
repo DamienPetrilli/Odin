@@ -4942,8 +4942,7 @@ gb_internal lbValue lb_build_cond(lbProcedure *p, Ast *cond, lbBlock *true_block
 //    (TODO: this can be handled in lb_const_value)
 //
 // opt in with the -lifetime-markers compiler flag;
-// code that uses an address of a local past the local's scope should NOT use the flag;
-// (this is not hypothetical, core:crypto does it in a few places)
+// code that uses an address of a local past the local's scope should NOT use the flag
 gb_internal bool lb_lifetime_markers_enabled(void) {
 	if (!build_context.lifetime_markers) {
 		return false;
@@ -4952,11 +4951,13 @@ gb_internal bool lb_lifetime_markers_enabled(void) {
 		// the StackColoring pass only runs at opt levels >= Size
 		return false;
 	}
+#if LLVM_VERSION_MAJOR < 21
 	if (build_context.sanitizer_flags & SanitizerFlag_Address) {
 		// this is conservative, so that markers don't interfere with
 		// the manual unpoisoning currently done in lb_emit_defer_stmts
 		return false;
 	}
+#endif
 	return true;
 }
 
@@ -5119,12 +5120,14 @@ gb_internal lbAddr lb_add_local(lbProcedure *p, Type *type, Entity *e, bool zero
 		lb_add_entity(p->module, e, val);
 		lb_add_debug_local_variable(p, ptr, type, e->token);
 
+#if LLVM_VERSION_MAJOR < 21
 		// NOTE(lucas): In LLVM 20 and below we do not have the option to have asan cleanup poisoned stack
 		// locals ourselves. So we need to manually track and unpoison these locals on proc return.
 		// LLVM 21 adds the 'use-after-scope' asan option which does this for us.
 		if (p->sanitize_address) {
 			array_add(&p->asan_stack_locals, val);
 		}
+#endif
 	}
 
 	if (zero_init) {

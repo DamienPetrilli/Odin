@@ -607,6 +607,7 @@ struct BuildContext {
 	bool   dynamic_literals;  // Opt-in to `#+feature dynamic-literals` project-wide.
 	bool   no_output_files;
 	bool   no_crt;
+	bool   chain_loader; // -chain-loader, see base/runtime/entry_chain_loader_linux.odin
 	bool   no_rpath;
 	bool   no_entry_point;
 	u64    no_analysis_flags; // AnalysisFlags, by -no-<name>-analysis
@@ -715,6 +716,8 @@ struct BuildContext {
 	String minimum_os_version_string;
 	bool   minimum_os_version_string_given;
 
+	String minimum_glibc_version_string;
+	u32    minimum_glibc_version; // 2.17 is 21700, and 0 when not given
 
 	int    ODIN_ANDROID_API_LEVEL;
 
@@ -2426,6 +2429,8 @@ gb_internal String infer_object_extension_from_build_context() {
 	return output_extension;
 }
 
+gb_internal bool glibc_init_minimum_version(BuildContext *bc); // glibc.cpp
+
 // NOTE(Jeroen): Set/create the output and other paths and report an error as appropriate.
 // We've previously called `parse_build_flags`, so `out_filepath` should be set.
 gb_internal bool init_build_paths(String init_filename) {
@@ -2465,12 +2470,42 @@ gb_internal bool init_build_paths(String init_filename) {
 		produces_output_file = true;
 	}
 
+	if (!glibc_init_minimum_version(bc)) {
+		return false;
+	}
+
+	if (build_context.chain_loader) {
+		// NOTE(bill): the executable maps the system's dynamic loader itself, see base/runtime/entry_chain_loader_linux.odin
+		if (build_context.metrics.os != TargetOs_linux || selected_subtarget == Subtarget_Android) {
+			gb_printf_err("-chain-loader is only for Linux, and not for Android\n");
+			return false;
+		}
+		if (build_context.metrics.arch != TargetArch_amd64 && build_context.metrics.arch != TargetArch_arm64) {
+			gb_printf_err("-chain-loader only supports amd64 and arm64 for now\n");
+			return false;
+		}
+		if (build_context.build_mode != BuildMode_Executable) {
+			gb_printf_err("-chain-loader is only for executables: a library is loaded by its host's dynamic loader\n");
+			return false;
+		}
+		if (build_context.no_crt) {
+			gb_printf_err("-chain-loader and -no-crt cannot be used together: -chain-loader uses the system's libc\n");
+			return false;
+		}
+		// NOTE(bill): `_start` relocates the executable itself, which must be position independent
+		if (build_context.reloc_mode == RelocMode_Default) {
+			build_context.reloc_mode = RelocMode_PIC;
+		} else if (build_context.reloc_mode != RelocMode_PIC) {
+			gb_printf_err("-chain-loader needs -reloc-mode:pic\n");
+			return false;
+		}
+	}
+
 	if (!produces_output_file) {
 		// Command doesn't produce output files. We're done.
 		return true;
 	}
 
-	#if defined(GB_SYSTEM_WINDOWS)
 	if (bc->metrics.os == TargetOs_windows) {
 		if (bc->resource_filepath.len > 0) {
 			bc->build_paths[BuildPath_RES] = path_from_string(ha, bc->resource_filepath);
@@ -2497,6 +2532,7 @@ gb_internal bool init_build_paths(String init_filename) {
 			}
 		}
 
+	#if defined(GB_SYSTEM_WINDOWS)
 		if ((bc->command_kind & Command__does_build) && (!bc->ignore_microsoft_magic)) {
 			// NOTE(ic): It would be nice to extend this so that we could specify the Visual Studio version that we want instead of defaulting to the latest.
 			Find_Result find_result = find_visual_studio_and_windows_sdk();
@@ -2514,8 +2550,8 @@ gb_internal bool init_build_paths(String init_filename) {
 			set_path(BuildPath_VS_EXE, find_result.vs_exe_path);
 			set_path(BuildPath_VS_LIB, find_result.vs_library_path);
 		}
-	}
 	#endif
+	}
 
 	// All the build targets and OSes.
 	String output_extension;
