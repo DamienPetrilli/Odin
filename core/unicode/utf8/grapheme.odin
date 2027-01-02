@@ -278,7 +278,8 @@ decode_grapheme_iterate :: proc(it: ^Grapheme_Iterator) -> (text: string, graphe
 		//
 		// GB9:         × (Extend | ZWJ)
 		if this_rune == ZERO_WIDTH_JOINER {
-			it.continue_sequence = true
+			// GB9 keeps the ZWJ in this cluster, but it ends the run of regional indicators for GB12/GB13.
+			it.continue_sequence = it.current_sequence != .Regional
 			continue
 		}
 
